@@ -1,22 +1,33 @@
 package com.hr.messenger.server;
 
 import com.hr.messenger.common.Packet;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLServerSocketFactory;
 
 /**
- * Điểm vào của server: lắng nghe TCP, mỗi client một luồng (ClientHandler).
+ * Điểm vào của server: lắng nghe TCP qua TLS, mỗi client một luồng (ClientHandler).
  * Chạy: lớp này có main(). Trong NetBeans: chuột phải file -> Run File.
  */
 public class ChatServer {
     public static final int DEFAULT_PORT = 5555;
     /** Số luồng client tối đa — chặn tấn công mở tràn kết nối làm cạn tài nguyên. */
     public static final int MAX_CLIENTS = 200;
+
+    /** Tên biến môi trường chứa đường dẫn keystore TLS (PKCS12) và mật khẩu của nó. */
+    public static final String KEYSTORE_PATH_ENV = "HR_KEYSTORE_PATH";
+    public static final String KEYSTORE_PASSWORD_ENV = "HR_KEYSTORE_PASSWORD";
 
     private final int port;
     private final UserDao userDao;
@@ -36,7 +47,12 @@ public class ChatServer {
     }
 
     public void start() throws IOException {
-        serverSocket = new ServerSocket(port);
+        try {
+            SSLServerSocketFactory factory = createSslServerSocketFactory();
+            serverSocket = factory.createServerSocket(port);
+        } catch (GeneralSecurityException e) {
+            throw new IOException("Không khởi tạo được TLS cho server", e);
+        }
         running = true;
         log("Server lắng nghe cổng " + serverSocket.getLocalPort());
         while (running) {
@@ -82,9 +98,35 @@ public class ChatServer {
         System.out.println("[server] " + s);
     }
 
+    /**
+     * Nạp keystore PKCS12 từ {@link #KEYSTORE_PATH_ENV} (mật khẩu ở {@link #KEYSTORE_PASSWORD_ENV})
+     * để tạo factory TLS cho {@link ServerSocket}. Mật khẩu keystore không viết cứng trong code.
+     */
+    private static SSLServerSocketFactory createSslServerSocketFactory()
+            throws IOException, GeneralSecurityException {
+        String keystorePath = requireEnv(KEYSTORE_PATH_ENV);
+        char[] password = requireEnv(KEYSTORE_PASSWORD_ENV).toCharArray();
+        KeyStore keyStore = KeyStore.getInstance("PKCS12");
+        try (InputStream in = new FileInputStream(keystorePath)) {
+            keyStore.load(in, password);
+        }
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        kmf.init(keyStore, password);
+        SSLContext ctx = SSLContext.getInstance("TLSv1.3");
+        ctx.init(kmf.getKeyManagers(), null, null);
+        return ctx.getServerSocketFactory();
+    }
+
+    private static String requireEnv(String name) {
+        String value = System.getenv(name);
+        if (value == null || value.isEmpty()) {
+            throw new IllegalStateException("Thiếu biến môi trường " + name);
+        }
+        return value;
+    }
+
     public static void main(String[] args) throws IOException {
         int port = args.length > 0 ? Integer.parseInt(args[0]) : DEFAULT_PORT;
-        // TODO: đổi sang JdbcUserDao / JdbcMessageDao khi đã nối CSDL.
-        new ChatServer(port, new InMemoryUserDao(), new InMemoryMessageDao()).start();
+        new ChatServer(port, SqlUserDao.fromEnv(), SqlMessageDao.fromEnv()).start();
     }
 }
