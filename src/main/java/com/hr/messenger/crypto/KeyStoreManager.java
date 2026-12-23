@@ -5,6 +5,8 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.spec.RSAPublicKeySpec;
@@ -61,6 +63,26 @@ public final class KeyStoreManager {
         String b64 = CryptoUtil.aesDecrypt(CryptoUtil.keyFromPassword(password, salt), enc);
         PrivateKey priv = CryptoUtil.decodePrivateKey(Base64.getDecoder().decode(b64));
         return new KeyPair(derivePublic(priv), priv);
+    }
+
+    /**
+     * Hash SHA-256 của khóa công khai (định dạng X.509), hiển thị cho người dùng đối chiếu
+     * giữa hai bên để chống bị thay khóa (man-in-the-middle).
+     */
+    public static String fingerprint(PublicKey publicKey) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(publicKey.getEncoded());
+            StringBuilder sb = new StringBuilder(hash.length * 3 - 1);
+            for (int i = 0; i < hash.length; i++) {
+                if (i > 0) {
+                    sb.append(':');
+                }
+                sb.append(String.format("%02X", hash[i]));
+            }
+            return sb.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static PublicKey derivePublic(PrivateKey priv) throws CryptoException {

@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 
@@ -67,6 +68,7 @@ public class ChatFrame extends javax.swing.JFrame {
 
     // Variables declaration - do not modify//GEN-BEGIN:variables
     private javax.swing.JButton btnDangXuat;
+    private javax.swing.JButton btnFingerprint;
     private javax.swing.JButton btnGui;
     private javax.swing.JButton btnXemLichSu;
     private javax.swing.JLabel jLabel1;
@@ -93,6 +95,7 @@ public class ChatFrame extends javax.swing.JFrame {
         jLabel2 = new javax.swing.JLabel();
         txtNoiDung = new javax.swing.JTextField();
         btnGui = new javax.swing.JButton();
+        btnFingerprint = new javax.swing.JButton();
         btnDangXuat = new javax.swing.JButton();
         lblStatus = new javax.swing.JLabel();
 
@@ -130,6 +133,13 @@ public class ChatFrame extends javax.swing.JFrame {
             }
         });
 
+        btnFingerprint.setText("Fingerprint");
+        btnFingerprint.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                btnFingerprintActionPerformed(evt);
+            }
+        });
+
         btnDangXuat.setText("Đăng xuất");
         btnDangXuat.addActionListener(new java.awt.event.ActionListener() {
             public void actionPerformed(java.awt.event.ActionEvent evt) {
@@ -154,6 +164,8 @@ public class ChatFrame extends javax.swing.JFrame {
                         .addComponent(txtNguoiNhan)
                         .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
                         .addComponent(btnXemLichSu)
+                        .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
+                        .addComponent(btnFingerprint)
                         .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
                         .addComponent(btnDangXuat))
                     .addGroup(layout.createSequentialGroup()
@@ -173,6 +185,7 @@ public class ChatFrame extends javax.swing.JFrame {
                     .addComponent(jLabel1)
                     .addComponent(txtNguoiNhan, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
                     .addComponent(btnXemLichSu)
+                    .addComponent(btnFingerprint)
                     .addComponent(btnDangXuat))
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
                 .addComponent(jScrollPane1, javax.swing.GroupLayout.DEFAULT_SIZE, 260, Short.MAX_VALUE)
@@ -215,6 +228,19 @@ public class ChatFrame extends javax.swing.JFrame {
         lblStatus.setText("Đang gửi...");
         new GuiTinWorker(nguoiNhan, noiDung).execute();
     }//GEN-LAST:event_btnGuiActionPerformed
+
+    private void btnFingerprintActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnFingerprintActionPerformed
+        String nguoiNhan = txtNguoiNhan.getText().trim();
+        if (nguoiNhan.isEmpty()) {
+            lblStatus.setForeground(new java.awt.Color(178, 34, 34));
+            lblStatus.setText("Nhập tên người cần xem fingerprint.");
+            return;
+        }
+        btnFingerprint.setEnabled(false);
+        lblStatus.setForeground(new java.awt.Color(0, 0, 0));
+        lblStatus.setText("Đang lấy fingerprint...");
+        new FingerprintWorker(nguoiNhan).execute();
+    }//GEN-LAST:event_btnFingerprintActionPerformed
 
     private void btnDangXuatActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnDangXuatActionPerformed
         btnDangXuat.setEnabled(false);
@@ -279,6 +305,44 @@ public class ChatFrame extends javax.swing.JFrame {
                 txtNoiDung.setText("");
                 lblStatus.setForeground(new java.awt.Color(0, 100, 0));
                 lblStatus.setText("Đã gửi.");
+            } catch (Exception e) {
+                Throwable cause = e.getCause() != null ? e.getCause() : e;
+                lblStatus.setForeground(new java.awt.Color(178, 34, 34));
+                lblStatus.setText("Lỗi: " + cause.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Lấy fingerprint khóa công khai của mình và của người đối thoại trên luồng nền (hỏi khóa
+     * người kia qua mạng nếu chưa có trong cache), rồi hiển thị để hai bên đối chiếu, chống bị
+     * thay khóa (man-in-the-middle).
+     */
+    private class FingerprintWorker extends SwingWorker<String[], Void> {
+        private final String nguoiKia;
+
+        FingerprintWorker(String nguoiKia) {
+            this.nguoiKia = nguoiKia;
+        }
+
+        @Override
+        protected String[] doInBackground() throws Exception {
+            return new String[] {session.ownFingerprint(), session.peerFingerprint(nguoiKia)};
+        }
+
+        @Override
+        protected void done() {
+            btnFingerprint.setEnabled(true);
+            try {
+                String[] fp = get();
+                lblStatus.setForeground(new java.awt.Color(0, 100, 0));
+                lblStatus.setText("Đã lấy fingerprint.");
+                JOptionPane.showMessageDialog(ChatFrame.this,
+                        "Fingerprint của tôi (" + session.getUsername() + "):\n" + fp[0]
+                                + "\n\nFingerprint của " + nguoiKia + ":\n" + fp[1]
+                                + "\n\nĐối chiếu trực tiếp (gọi điện, gặp mặt...) với " + nguoiKia
+                                + " để chắc chắn khớp.",
+                        "Fingerprint khóa công khai", JOptionPane.INFORMATION_MESSAGE);
             } catch (Exception e) {
                 Throwable cause = e.getCause() != null ? e.getCause() : e;
                 lblStatus.setForeground(new java.awt.Color(178, 34, 34));

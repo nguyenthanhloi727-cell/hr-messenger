@@ -169,6 +169,19 @@ public class ClientSession {
         }
     }
 
+    /** Fingerprint (SHA-256) khóa công khai của chính mình, để hiển thị cho người đối thoại đối chiếu. */
+    public String ownFingerprint() {
+        requireLoggedIn();
+        return KeyStoreManager.fingerprint(keyPair.getPublic());
+    }
+
+    /** Fingerprint (SHA-256) khóa công khai của {@code user}; tự hỏi server lấy khóa nếu chưa có trong cache. */
+    public String peerFingerprint(String user)
+            throws IOException, InterruptedException, TimeoutException, CryptoException {
+        requireLoggedIn();
+        return KeyStoreManager.fingerprint(publicKeyOf(user));
+    }
+
     /** Đăng ký nơi nhận tin mới server đẩy tới (đã giải mã sẵn) khi mình đang online. */
     public void onIncomingMessage(Consumer<ChatMessage> listener) {
         this.incomingMessageListener = listener;
