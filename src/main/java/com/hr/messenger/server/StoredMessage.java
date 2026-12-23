@@ -11,4 +11,6 @@ public class StoredMessage {
     /** Chữ ký (Base64) của bản mã {@link #body}, ký bằng khóa riêng người gửi — xem {@code MessageCrypto}. */
     public String sig;
     public long timestamp;
+    /** true nếu đã đẩy được tới người nhận (lúc gửi hoặc gửi bù sau đó); false = còn nợ, chờ người nhận online lại. */
+    public boolean delivered;
 }

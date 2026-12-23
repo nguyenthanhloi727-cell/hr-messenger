@@ -27,4 +27,25 @@ public class InMemoryMessageDao implements MessageDao {
         }
         return r.size() <= limit ? r : new ArrayList<>(r.subList(r.size() - limit, r.size()));
     }
+
+    @Override
+    public synchronized List<StoredMessage> undelivered(String recipient) {
+        List<StoredMessage> r = new ArrayList<>();
+        for (StoredMessage m : all) {
+            if (!m.delivered && m.recipient.equals(recipient)) {
+                r.add(m);
+            }
+        }
+        return r;
+    }
+
+    @Override
+    public synchronized void markDelivered(long id) {
+        for (StoredMessage m : all) {
+            if (m.id == id) {
+                m.delivered = true;
+                return;
+            }
+        }
+    }
 }

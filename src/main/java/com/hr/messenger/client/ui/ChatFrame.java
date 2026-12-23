@@ -41,12 +41,19 @@ public class ChatFrame extends javax.swing.JFrame {
         session.onIncomingMessage(this::onIncomingMessage);
     }
 
-    /** Gọi từ luồng nền (push dispatcher của {@code ChatClient}) khi có tin mới được đẩy tới. */
+    /**
+     * Gọi từ luồng nền (push dispatcher của {@code ChatClient}) khi có tin mới được đẩy tới —
+     * kể cả tin gửi bù server đẩy ngay sau khi đăng nhập lại (xem {@code ClientHandler.deliverBacklog}).
+     */
     private void onIncomingMessage(ChatMessage msg) {
         SwingUtilities.invokeLater(() -> {
             String currentPeer = txtNguoiNhan.getText().trim();
             if (currentPeer.equalsIgnoreCase(msg.from()) || currentPeer.equalsIgnoreCase(msg.to())) {
                 appendDong(msg);
+            } else if (!msg.from().equalsIgnoreCase(session.getUsername())) {
+                // Không phải cuộc trò chuyện đang mở (thường là tin gửi bù lúc mình offline) — báo để bấm "Xem lịch sử".
+                lblStatus.setForeground(new java.awt.Color(0, 0, 150));
+                lblStatus.setText("Có tin mới từ " + msg.from() + " — bấm Xem lịch sử để xem.");
             }
         });
     }

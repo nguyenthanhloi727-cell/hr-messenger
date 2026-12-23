@@ -36,8 +36,8 @@ public class SqlMessageDao implements MessageDao {
 
     @Override
     public void save(StoredMessage m) {
-        String sql = "INSERT INTO messages (sender, recipient, body, key_for_sender, key_for_recipient, sig, ts) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO messages (sender, recipient, body, key_for_sender, key_for_recipient, sig, ts, delivered) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
         try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             ps.setString(1, m.sender);
             ps.setString(2, m.recipient);
@@ -46,6 +46,7 @@ public class SqlMessageDao implements MessageDao {
             ps.setString(5, m.keyForRecipient);
             ps.setString(6, m.sig);
             ps.setLong(7, m.timestamp);
+            ps.setBoolean(8, m.delivered);
             ps.executeUpdate();
             try (ResultSet keys = ps.getGeneratedKeys()) {
                 if (keys.next()) {
@@ -59,7 +60,7 @@ public class SqlMessageDao implements MessageDao {
 
     @Override
     public List<StoredMessage> history(String userA, String userB, int limit) {
-        String sql = "SELECT TOP (?) id, sender, recipient, body, key_for_sender, key_for_recipient, sig, ts "
+        String sql = "SELECT TOP (?) id, sender, recipient, body, key_for_sender, key_for_recipient, sig, ts, delivered "
                 + "FROM messages WHERE (sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?) "
                 + "ORDER BY ts DESC, id DESC";
         try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(sql)) {
@@ -81,6 +82,35 @@ public class SqlMessageDao implements MessageDao {
         }
     }
 
+    @Override
+    public List<StoredMessage> undelivered(String recipient) {
+        String sql = "SELECT id, sender, recipient, body, key_for_sender, key_for_recipient, sig, ts, delivered "
+                + "FROM messages WHERE recipient = ? AND delivered = 0 ORDER BY ts ASC, id ASC";
+        try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setString(1, recipient);
+            List<StoredMessage> result = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    result.add(mapRow(rs));
+                }
+            }
+            return result;
+        } catch (SQLException e) {
+            throw new RuntimeException("Không đọc được tin nhắn chưa gửi từ CSDL", e);
+        }
+    }
+
+    @Override
+    public void markDelivered(long id) {
+        String sql = "UPDATE messages SET delivered = 1 WHERE id = ?";
+        try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setLong(1, id);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new RuntimeException("Không đánh dấu được tin đã gửi bù trong CSDL", e);
+        }
+    }
+
     private StoredMessage mapRow(ResultSet rs) throws SQLException {
         StoredMessage m = new StoredMessage();
         m.id = rs.getLong("id");
@@ -91,6 +121,7 @@ public class SqlMessageDao implements MessageDao {
         m.keyForRecipient = rs.getString("key_for_recipient");
         m.sig = rs.getString("sig");
         m.timestamp = rs.getLong("ts");
+        m.delivered = rs.getBoolean("delivered");
         return m;
     }
 }

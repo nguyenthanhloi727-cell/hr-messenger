@@ -57,6 +57,7 @@ public class ClientHandler implements Runnable {
         } finally {
             if (user != null) {
                 server.markOffline(user.getUsername(), this);
+                broadcastUserStatus(user.getUsername(), false);
                 ChatServer.log(user.getUsername() + " offline");
             }
         }
@@ -108,6 +109,8 @@ public class ClientHandler implements Runnable {
             ok.extra.put("role", acc.getRole().name());
             ok.extra.put("publicKey", acc.getPublicKey());
             reply(p, ok);
+            deliverBacklog(acc.getUsername());
+            broadcastUserStatus(acc.getUsername(), true);
             ChatServer.log(acc.getUsername() + " online");
         } catch (AuthService.AuthException e) {
             reply(p, Packet.error(e.getMessage()));
@@ -116,10 +119,33 @@ public class ClientHandler implements Runnable {
 
     private void onLogout(Packet p) {
         if (user != null) {
-            server.markOffline(user.getUsername(), this);
+            String username = user.getUsername();
+            server.markOffline(username, this);
             user = null;
+            broadcastUserStatus(username, false);
         }
         reply(p, Packet.ok("Đã đăng xuất"));
+    }
+
+    /** Gửi bù các tin đã lưu lúc {@code username} offline (delivered=false), rồi đánh dấu đã gửi xong. */
+    private void deliverBacklog(String username) {
+        for (StoredMessage m : server.messages().undelivered(username)) {
+            if (server.deliver(username, toPacket(m, PacketType.INCOMING_MESSAGE))) {
+                server.messages().markDelivered(m.id);
+            }
+        }
+    }
+
+    /** Báo cho những user khác đang online biết {@code username} vừa online/offline. */
+    private void broadcastUserStatus(String username, boolean online) {
+        Packet status = new Packet(PacketType.USER_STATUS);
+        status.from = username;
+        status.extra.put("online", String.valueOf(online));
+        for (UserAccount u : server.users().findAll()) {
+            if (!u.getUsername().equals(username)) {
+                server.deliver(u.getUsername(), status);
+            }
+        }
     }
 
     private void onGetPublicKey(Packet p) {
@@ -153,10 +179,14 @@ public class ClientHandler implements Runnable {
         m.keyForRecipient = p.keyForRecipient;
         m.sig = p.extra.get(MessageCrypto.SIG_KEY);
         m.timestamp = System.currentTimeMillis();
+        m.delivered = false; // chỉ đặt true sau khi đẩy được tới người nhận, xem bên dưới
         server.messages().save(m);
 
         Packet in = toPacket(m, PacketType.INCOMING_MESSAGE);
         boolean delivered = server.deliver(target.getUsername(), in);
+        if (delivered) {
+            server.messages().markDelivered(m.id);
+        }
         reply(p, Packet.ok(delivered ? "Đã gửi" : "Đã lưu, người nhận đang offline"));
     }
 
