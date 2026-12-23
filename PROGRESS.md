@@ -41,7 +41,7 @@
 | HR-19 | Offline delivery: cờ `delivered=false`, gửi bù khi người nhận online lại, phát `USER_STATUS` | `server/ClientHandler.java`, `server/SqlMessageDao.java`, `client/ChatFrame.java` | Gửi tin cho user offline → tin có `delivered=false`; user đó online lại nhận được bù | Xong |
 | HR-20 | Fingerprint khoá công khai hiển thị trong `ChatFrame` để đối chiếu | `client/ui/ChatFrame.java`, `crypto/KeyStoreManager.java` | 2 client đối chiếu fingerprint khớp nhau | Xong |
 | HR-21 | Chạy đủ bộ test mục 10 PLAN.md, ghi lại kết quả | `docs/TESTS.md` (mới) | Tất cả ca test mục 10 PLAN.md pass, có ghi chú | Xong |
-| HR-22 | Hoàn thiện báo cáo: sequence diagram cuối cùng, bảng giao thức, bảng test case | `docs/REPORT.md` (mới) hoặc file báo cáo nhóm yêu cầu | Đọc lại đủ 3 mục theo yêu cầu mục 10 PLAN.md | Chưa làm |
+| HR-22 | Hoàn thiện báo cáo: sequence diagram cuối cùng, bảng giao thức, bảng test case | `docs/REPORT.md` (mới) hoặc file báo cáo nhóm yêu cầu | Đọc lại đủ 3 mục theo yêu cầu mục 10 PLAN.md | Xong |
 
 ## Ghi chú chống chồng chéo
 - Các task **liên tiếp cùng 1 file** (vd HR-04/HR-05 cùng `AuthService.java`) phải làm **tuần tự**, không chạy song song 2 phiên AI trên cùng file.
