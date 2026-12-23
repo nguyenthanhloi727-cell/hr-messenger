@@ -15,9 +15,13 @@ public enum PacketType {
     GET_HISTORY,        // client -> server: to = người đối thoại
     HISTORY,            // server -> client: items
     USER_LIST,          // client <-> server: items rỗng -> danh sách tên trong extra / items
+    ONLINE_LIST,        // client <-> server: danh sách người đang online
+    USER_STATUS,        // server -> client: báo người khác online/offline
     // --- quản trị (chỉ HR_ADMIN) ---
     ADMIN_LOCK_USER,    // to = tên cần khóa/mở khóa, extra["locked"] = true/false
     ADMIN_SET_ROLE,     // to = tên, extra["role"]
+    // --- heartbeat ---
+    PING,               // client -> server: định kỳ 15-30 giây, server trả OK
     // --- phản hồi chung ---
     OK,
     ERROR               // text = lý do

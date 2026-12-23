@@ -22,7 +22,7 @@
 |---|---|---|---|---|
 | HR-01 | Sequence diagram + bảng giao thức mở rộng (mục 7, 9 PLAN.md) | `docs/sequence-diagrams.md` (mới) | Đọc lại khớp đúng 4 luồng: login, gửi tin, offline, bị kick | Xong |
 | HR-02 | `Packet` thêm trường `requestId` | `common/Packet.java` | `mvn -q compile` | Xong |
-| HR-03 | `PacketType` thêm `PING`, `ONLINE_LIST`, `USER_STATUS`, `ADMIN_SET_ROLE` (nếu thiếu) | `common/PacketType.java` | `mvn -q compile` | Chưa làm |
+| HR-03 | `PacketType` thêm `PING`, `ONLINE_LIST`, `USER_STATUS`, `ADMIN_SET_ROLE` (nếu thiếu) | `common/PacketType.java` | `mvn -q compile` | Xong |
 | HR-04 | `AuthService`: admin tạo sẵn lúc khởi động từ biến môi trường, bỏ "người đăng ký đầu tiên làm admin" | `server/AuthService.java` | Unit test: khởi động server, admin login được, user thường đăng ký không thành admin | Chưa làm |
 | HR-05 | `AuthService` + `UserAccount`: đếm số lần sai liên tiếp, khóa 5 phút sau 5 lần sai | `server/AuthService.java`, `server/UserAccount.java` | Unit test: sai 5 lần → `ERROR` khóa; sai lần 6 trong 5 phút vẫn báo khóa; qua 5 phút login lại được | Chưa làm |
 | HR-06 | `AccessControl`: bổ sung quyền cho `LOGOUT`, `ONLINE_LIST`, `USER_STATUS`, `ADMIN_LOCK_USER`, `ADMIN_SET_ROLE` | `server/AccessControl.java` | Unit test theo bảng phân quyền mục 6 PLAN.md | Chưa làm |
