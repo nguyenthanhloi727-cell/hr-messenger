@@ -9,6 +9,7 @@ import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.SecureRandom;
+import java.security.Signature;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
@@ -27,6 +28,7 @@ public final class CryptoUtil {
     private static final int GCM_TAG_BITS = 128;
     private static final int PBKDF2_ITERATIONS = 120_000;
     private static final String RSA_TRANSFORM = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding";
+    private static final String SIGNATURE_ALGO = "SHA256withRSA";
 
     private CryptoUtil() {
     }
@@ -168,6 +170,32 @@ public final class CryptoUtil {
             byte[] expected = Base64.getDecoder().decode(parts[2]);
             return java.security.MessageDigest.isEqual(expected, pbkdf2(password, salt, iter));
         } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    // ---------- Chữ ký số: xác thực người gửi của bản mã ----------
+
+    /** Ký dữ liệu bằng khóa riêng người gửi, trả về Base64(chữ ký). */
+    public static String sign(PrivateKey signerPriv, byte[] data) {
+        try {
+            Signature s = Signature.getInstance(SIGNATURE_ALGO);
+            s.initSign(signerPriv);
+            s.update(data);
+            return Base64.getEncoder().encodeToString(s.sign());
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Kiểm chữ ký bằng khóa công khai người gửi. False nếu sai chữ ký hoặc dữ liệu đã bị sửa. */
+    public static boolean verify(PublicKey signerPub, byte[] data, String signatureBase64) {
+        try {
+            Signature s = Signature.getInstance(SIGNATURE_ALGO);
+            s.initVerify(signerPub);
+            s.update(data);
+            return s.verify(Base64.getDecoder().decode(signatureBase64));
+        } catch (GeneralSecurityException | RuntimeException e) {
             return false;
         }
     }
