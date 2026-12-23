@@ -14,6 +14,8 @@ public class Packet implements Serializable {
     private static final long serialVersionUID = 1L;
 
     public PacketType type;
+    /** Ghép gói trả lời với đúng yêu cầu đã gửi; null nếu server tự đẩy (không phải trả lời 1 request cụ thể). */
+    public String requestId;
     public String from;
     public String to;
     /** Nội dung chính. Với tin nhắn là bản MÃ HÓA (Base64). Với LOGIN/REGISTER là mật khẩu. */
@@ -50,6 +52,6 @@ public class Packet implements Serializable {
     @Override
     public String toString() {
         // Cố tình không in body/key để khỏi lộ khi log.
-        return "Packet{" + type + ", from=" + from + ", to=" + to + "}";
+        return "Packet{" + type + ", requestId=" + requestId + ", from=" + from + ", to=" + to + "}";
     }
 }
