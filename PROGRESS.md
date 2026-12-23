@@ -35,7 +35,7 @@
 | HR-13 | `client/ChatClient`: luồng nền đọc socket qua `SSLSocket`, dispatch theo `PacketType` | `client/ChatClient.java` (mới) | Kết nối thử tới server đang chạy, nhận được `OK` | Xong |
 | HR-14 | `client/ClientSession`: quản lý trạng thái đăng nhập, gọi `KeyStoreManager`/`MessageCrypto` khi gửi/nhận | `client/ClientSession.java` (mới) | Login giả lập qua `ClientSession`, gửi 1 tin, server lưu đúng | Xong |
 | HR-15 | `client/ClientMain` — điểm khởi chạy client (console tạm, chưa có UI) | `client/ClientMain.java` (mới) | Chạy `ClientMain`, login + gửi/nhận tin qua console | Xong |
-| HR-16 | NetBeans: `LoginFrame` (JFrame Form) nối `ClientSession` | `client/ui/LoginFrame.form`, `client/ui/LoginFrame.java` (mới) | Mở NetBeans chạy thử, login đúng/sai đều phản hồi đúng trên UI | Chưa làm |
+| HR-16 | NetBeans: `LoginFrame` (JFrame Form) nối `ClientSession` | `client/ui/LoginFrame.form`, `client/ui/LoginFrame.java` (mới) | Mở NetBeans chạy thử, login đúng/sai đều phản hồi đúng trên UI | Xong |
 | HR-17 | NetBeans: `ChatFrame` (JFrame Form) — gửi/nhận tin, lịch sử, `invokeLater` khi cập nhật UI từ luồng nền | `client/ui/ChatFrame.form`, `client/ui/ChatFrame.java` (mới) | 2 client Swing chat qua lại được, không treo UI | Chưa làm |
 | HR-18 | NetBeans: `AdminFrame` (JFrame Form) — khoá/mở khoá user, đổi vai trò, danh sách online | `client/ui/AdminFrame.form`, `client/ui/AdminFrame.java` (mới) | Admin khoá 1 user → phiên user đó đang mở bị đóng ngay (kick) | Chưa làm |
 | HR-19 | Offline delivery: cờ `delivered=false`, gửi bù khi người nhận online lại, phát `USER_STATUS` | `server/ClientHandler.java`, `server/SqlMessageDao.java`, `client/ChatFrame.java` | Gửi tin cho user offline → tin có `delivered=false`; user đó online lại nhận được bù | Chưa làm |
