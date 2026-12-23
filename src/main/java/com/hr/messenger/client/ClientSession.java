@@ -1,0 +1,186 @@
+package com.hr.messenger.client;
+
+import com.hr.messenger.common.Packet;
+import com.hr.messenger.common.PacketType;
+import com.hr.messenger.common.Role;
+import com.hr.messenger.crypto.CryptoException;
+import com.hr.messenger.crypto.CryptoUtil;
+import com.hr.messenger.crypto.KeyStoreManager;
+import com.hr.messenger.crypto.MessageCrypto;
+
+import java.io.IOException;
+import java.security.KeyPair;
+import java.security.PublicKey;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
+
+/**
+ * Quản lý trạng thái đăng nhập của một phiên client: đăng ký/đăng nhập qua {@link ChatClient},
+ * giữ cặp khóa RSA đã mở bằng {@link KeyStoreManager}, khóa công khai người khác (cache),
+ * và gọi {@link MessageCrypto} để mã hóa/giải mã khi gửi/nhận tin.
+ */
+public class ClientSession {
+
+    private static final long DEFAULT_TIMEOUT_MS = 10_000;
+
+    private final ChatClient chatClient;
+    private final KeyStoreManager keyStoreManager;
+    private final Map<String, PublicKey> publicKeyCache = new ConcurrentHashMap<>();
+
+    private volatile String username;
+    private volatile Role role;
+    private volatile KeyPair keyPair;
+    private volatile Consumer<ChatMessage> incomingMessageListener;
+
+    public ClientSession(ChatClient chatClient, KeyStoreManager keyStoreManager) {
+        this.chatClient = chatClient;
+        this.keyStoreManager = keyStoreManager;
+        this.chatClient.onPush(PacketType.INCOMING_MESSAGE, this::onIncomingMessagePush);
+    }
+
+    public boolean isLoggedIn() {
+        return username != null;
+    }
+
+    public String getUsername() {
+        return username;
+    }
+
+    public Role getRole() {
+        return role;
+    }
+
+    /** Đăng ký tài khoản mới: sinh cặp khóa RSA, lưu khóa riêng (khóa bằng mật khẩu) rồi gửi khóa công khai lên server. */
+    public void register(String user, char[] password)
+            throws IOException, InterruptedException, TimeoutException {
+        KeyPair kp = keyStoreManager.generateAndSave(user, password);
+        Packet p = new Packet(PacketType.REGISTER);
+        p.from = user;
+        p.body = new String(password);
+        p.extra.put("publicKey", CryptoUtil.encodePublicKey(kp.getPublic()));
+        Packet reply = chatClient.sendAndWait(p, DEFAULT_TIMEOUT_MS);
+        if (reply.type != PacketType.OK) {
+            throw new IOException(reply.text != null ? reply.text : "Đăng ký thất bại");
+        }
+    }
+
+    /** Đăng nhập: gửi LOGIN, nếu thành công mở khóa riêng đã lưu trên máy bằng mật khẩu vừa nhập. */
+    public void login(String user, char[] password)
+            throws IOException, InterruptedException, TimeoutException, CryptoException {
+        Packet p = new Packet(PacketType.LOGIN);
+        p.from = user;
+        p.body = new String(password);
+        Packet reply = chatClient.sendAndWait(p, DEFAULT_TIMEOUT_MS);
+        if (reply.type != PacketType.OK) {
+            throw new IOException(reply.text != null ? reply.text : "Đăng nhập thất bại");
+        }
+        this.keyPair = keyStoreManager.load(user, password);
+        this.role = Role.valueOf(reply.extra.get("role"));
+        this.username = user;
+        publicKeyCache.put(user, keyPair.getPublic());
+    }
+
+    /** Đăng xuất, xóa trạng thái phiên (không xóa file khóa riêng đã lưu trên máy). */
+    public void logout() throws IOException, InterruptedException, TimeoutException {
+        if (!isLoggedIn()) {
+            return;
+        }
+        chatClient.sendAndWait(new Packet(PacketType.LOGOUT), DEFAULT_TIMEOUT_MS);
+        username = null;
+        role = null;
+        keyPair = null;
+        publicKeyCache.clear();
+    }
+
+    /** Mã hóa và gửi một tin tới {@code to}; tự hỏi server lấy khóa công khai người nhận nếu chưa có trong cache. */
+    public void sendMessage(String to, String plainText)
+            throws IOException, InterruptedException, TimeoutException, CryptoException {
+        requireLoggedIn();
+        PublicKey recipientPub = publicKeyOf(to);
+        Packet p = new Packet(PacketType.SEND_MESSAGE);
+        p.to = to;
+        MessageCrypto.encryptInto(p, plainText, keyPair.getPublic(), recipientPub, keyPair.getPrivate());
+        Packet reply = chatClient.sendAndWait(p, DEFAULT_TIMEOUT_MS);
+        if (reply.type != PacketType.OK) {
+            throw new IOException(reply.text != null ? reply.text : "Gửi tin thất bại");
+        }
+    }
+
+    /** Lấy lịch sử trò chuyện với {@code other} và giải mã từng tin trước khi trả về. */
+    public List<ChatMessage> getHistory(String other)
+            throws IOException, InterruptedException, TimeoutException, CryptoException {
+        requireLoggedIn();
+        Packet p = new Packet(PacketType.GET_HISTORY);
+        p.to = other;
+        Packet reply = chatClient.sendAndWait(p, DEFAULT_TIMEOUT_MS);
+        if (reply.type != PacketType.HISTORY) {
+            throw new IOException(reply.text != null ? reply.text : "Không lấy được lịch sử");
+        }
+        List<ChatMessage> result = new ArrayList<>();
+        for (Packet item : reply.items) {
+            result.add(decrypt(item));
+        }
+        return result;
+    }
+
+    /** Đăng ký nơi nhận tin mới server đẩy tới (đã giải mã sẵn) khi mình đang online. */
+    public void onIncomingMessage(Consumer<ChatMessage> listener) {
+        this.incomingMessageListener = listener;
+    }
+
+    private void onIncomingMessagePush(Packet p) {
+        Consumer<ChatMessage> listener = incomingMessageListener;
+        if (listener == null) {
+            return;
+        }
+        try {
+            listener.accept(decrypt(p));
+        } catch (CryptoException e) {
+            // tin không giải mã được (sai chữ ký / dữ liệu hỏng): bỏ qua, không đưa lên giao diện
+        }
+    }
+
+    private ChatMessage decrypt(Packet item) throws CryptoException {
+        boolean iAmSender = username.equals(item.from);
+        try {
+            PublicKey senderPub = iAmSender ? keyPair.getPublic() : publicKeyOf(item.from);
+            String text = MessageCrypto.decrypt(item, keyPair.getPrivate(), iAmSender, senderPub);
+            return new ChatMessage(item.from, item.to, text, item.timestamp);
+        } catch (IOException | InterruptedException | TimeoutException e) {
+            throw new CryptoException("Không lấy được khóa công khai của " + item.from, e);
+        }
+    }
+
+    /** Khóa công khai của {@code user}, lấy từ cache hoặc hỏi server nếu chưa có. */
+    private PublicKey publicKeyOf(String user)
+            throws IOException, InterruptedException, TimeoutException, CryptoException {
+        PublicKey cached = publicKeyCache.get(user);
+        if (cached != null) {
+            return cached;
+        }
+        Packet req = new Packet(PacketType.GET_PUBLIC_KEY);
+        req.to = user;
+        Packet reply = chatClient.sendAndWait(req, DEFAULT_TIMEOUT_MS);
+        String publicKeyBase64 = reply.extra.get("publicKey");
+        if (reply.type != PacketType.PUBLIC_KEY || publicKeyBase64 == null) {
+            throw new IOException(reply.text != null ? reply.text : "Không lấy được khóa công khai của " + user);
+        }
+        PublicKey pub = CryptoUtil.decodePublicKey(publicKeyBase64);
+        publicKeyCache.put(user, pub);
+        return pub;
+    }
+
+    private void requireLoggedIn() {
+        if (!isLoggedIn()) {
+            throw new IllegalStateException("Chưa đăng nhập");
+        }
+    }
+
+    /** Một tin đã giải mã xong, dùng để hiển thị trên giao diện. */
+    public record ChatMessage(String from, String to, String text, long timestamp) {
+    }
+}
