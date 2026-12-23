@@ -16,6 +16,11 @@ public class AuthService {
     public static final String ADMIN_PASSWORD_ENV = "HR_ADMIN_PASSWORD";
     private static final String DEFAULT_ADMIN_USERNAME = "admin";
 
+    /** Chống dò mật khẩu: sai liên tiếp quá số này thì tạm khóa. */
+    static final int MAX_FAILED_ATTEMPTS = 5;
+    /** Thời gian tạm khóa sau khi sai mật khẩu quá số lần cho phép. */
+    static final long LOCK_DURATION_MILLIS = 5L * 60L * 1000L;
+
     private final UserDao users;
 
     public AuthService(UserDao users) {
@@ -68,14 +73,24 @@ public class AuthService {
 
     public UserAccount login(String username, char[] password) throws AuthException {
         UserAccount acc = username == null ? null : users.findByUsername(username);
+        long now = System.currentTimeMillis();
+        if (acc != null && acc.isAutoLocked(now)) {
+            throw new AuthException("Tài khoản tạm khóa do sai mật khẩu nhiều lần, thử lại sau");
+        }
         // Cùng một thông báo cho "không có user" và "sai mật khẩu" để không lộ tài khoản nào tồn tại.
         if (acc == null || !CryptoUtil.verifyPassword(password, acc.getPasswordHash())) {
+            if (acc != null) {
+                acc.incrementFailedAttempts();
+                if (acc.getFailedAttempts() >= MAX_FAILED_ATTEMPTS) {
+                    acc.lockFor(LOCK_DURATION_MILLIS, now);
+                }
+            }
             throw new AuthException("Sai tên đăng nhập hoặc mật khẩu");
         }
         if (acc.isLocked()) {
             throw new AuthException("Tài khoản đã bị khóa");
         }
-        // TODO: đếm số lần sai liên tiếp rồi tạm khóa (chống đoán mật khẩu).
+        acc.resetFailedAttempts();
         return acc;
     }
 }

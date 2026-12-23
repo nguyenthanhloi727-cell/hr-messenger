@@ -24,7 +24,7 @@
 | HR-02 | `Packet` thêm trường `requestId` | `common/Packet.java` | `mvn -q compile` | Xong |
 | HR-03 | `PacketType` thêm `PING`, `ONLINE_LIST`, `USER_STATUS`, `ADMIN_SET_ROLE` (nếu thiếu) | `common/PacketType.java` | `mvn -q compile` | Xong |
 | HR-04 | `AuthService`: admin tạo sẵn lúc khởi động từ biến môi trường, bỏ "người đăng ký đầu tiên làm admin" | `server/AuthService.java` | Unit test: khởi động server, admin login được, user thường đăng ký không thành admin | Xong |
-| HR-05 | `AuthService` + `UserAccount`: đếm số lần sai liên tiếp, khóa 5 phút sau 5 lần sai | `server/AuthService.java`, `server/UserAccount.java` | Unit test: sai 5 lần → `ERROR` khóa; sai lần 6 trong 5 phút vẫn báo khóa; qua 5 phút login lại được | Chưa làm |
+| HR-05 | `AuthService` + `UserAccount`: đếm số lần sai liên tiếp, khóa 5 phút sau 5 lần sai | `server/AuthService.java`, `server/UserAccount.java` | Unit test: sai 5 lần → `ERROR` khóa; sai lần 6 trong 5 phút vẫn báo khóa; qua 5 phút login lại được | Xong |
 | HR-06 | `AccessControl`: bổ sung quyền cho `LOGOUT`, `ONLINE_LIST`, `USER_STATUS`, `ADMIN_LOCK_USER`, `ADMIN_SET_ROLE` | `server/AccessControl.java` | Unit test theo bảng phân quyền mục 6 PLAN.md | Chưa làm |
 | HR-07 | `ChatServer`: đổi `newCachedThreadPool` → pool giới hạn, `ConcurrentHashMap` danh sách online | `server/ChatServer.java` | `mvn -q compile` + chạy server, 3 client giả lập kết nối không lỗi | Chưa làm |
 | HR-08 | `ClientHandler`: `requestId` ghép gói trả lời, `synchronized` khi ghi socket, `out.reset()` sau mỗi gói gửi, PING/`setSoTimeout` | `server/ClientHandler.java` | Test chat dài (vài nghìn gói) bộ nhớ không tăng dần; rút mạng 1 client → server đặt offline đúng sau timeout | Chưa làm |
