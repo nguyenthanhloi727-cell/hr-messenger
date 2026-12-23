@@ -2,6 +2,7 @@ package com.hr.messenger.server;
 
 import com.hr.messenger.common.Packet;
 import com.hr.messenger.common.PacketType;
+import com.hr.messenger.crypto.MessageCrypto;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.ObjectInputFilter;
@@ -149,6 +150,7 @@ public class ClientHandler implements Runnable {
         m.body = p.body;
         m.keyForSender = p.keyForSender;
         m.keyForRecipient = p.keyForRecipient;
+        m.sig = p.extra.get(MessageCrypto.SIG_KEY);
         m.timestamp = System.currentTimeMillis();
         server.messages().save(m);
 
@@ -190,6 +192,7 @@ public class ClientHandler implements Runnable {
         p.body = m.body;
         p.keyForSender = m.keyForSender;
         p.keyForRecipient = m.keyForRecipient;
+        p.extra.put(MessageCrypto.SIG_KEY, m.sig);
         p.timestamp = m.timestamp;
         return p;
     }

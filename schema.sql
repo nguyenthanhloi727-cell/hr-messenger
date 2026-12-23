@@ -33,6 +33,7 @@ BEGIN
         body              NVARCHAR(MAX) NOT NULL,
         key_for_sender    NVARCHAR(MAX) NULL,
         key_for_recipient NVARCHAR(MAX) NULL,
+        sig               NVARCHAR(MAX) NULL,
         ts                BIGINT        NOT NULL,
         delivered         BIT           NOT NULL CONSTRAINT DF_messages_delivered DEFAULT (0)
     );

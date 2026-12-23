@@ -8,5 +8,7 @@ public class StoredMessage {
     public String body;
     public String keyForSender;
     public String keyForRecipient;
+    /** Chữ ký (Base64) của bản mã {@link #body}, ký bằng khóa riêng người gửi — xem {@code MessageCrypto}. */
+    public String sig;
     public long timestamp;
 }

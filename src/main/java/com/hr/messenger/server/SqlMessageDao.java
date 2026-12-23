@@ -36,15 +36,16 @@ public class SqlMessageDao implements MessageDao {
 
     @Override
     public void save(StoredMessage m) {
-        String sql = "INSERT INTO messages (sender, recipient, body, key_for_sender, key_for_recipient, ts) "
-                + "VALUES (?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO messages (sender, recipient, body, key_for_sender, key_for_recipient, sig, ts) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?)";
         try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             ps.setString(1, m.sender);
             ps.setString(2, m.recipient);
             ps.setString(3, m.body);
             ps.setString(4, m.keyForSender);
             ps.setString(5, m.keyForRecipient);
-            ps.setLong(6, m.timestamp);
+            ps.setString(6, m.sig);
+            ps.setLong(7, m.timestamp);
             ps.executeUpdate();
             try (ResultSet keys = ps.getGeneratedKeys()) {
                 if (keys.next()) {
@@ -58,7 +59,7 @@ public class SqlMessageDao implements MessageDao {
 
     @Override
     public List<StoredMessage> history(String userA, String userB, int limit) {
-        String sql = "SELECT TOP (?) id, sender, recipient, body, key_for_sender, key_for_recipient, ts "
+        String sql = "SELECT TOP (?) id, sender, recipient, body, key_for_sender, key_for_recipient, sig, ts "
                 + "FROM messages WHERE (sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?) "
                 + "ORDER BY ts DESC, id DESC";
         try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(sql)) {
@@ -88,6 +89,7 @@ public class SqlMessageDao implements MessageDao {
         m.body = rs.getString("body");
         m.keyForSender = rs.getString("key_for_sender");
         m.keyForRecipient = rs.getString("key_for_recipient");
+        m.sig = rs.getString("sig");
         m.timestamp = rs.getLong("ts");
         return m;
     }
