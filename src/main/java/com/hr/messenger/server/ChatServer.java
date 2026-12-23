@@ -15,12 +15,14 @@ import java.util.concurrent.Executors;
  */
 public class ChatServer {
     public static final int DEFAULT_PORT = 5555;
+    /** Số luồng client tối đa — chặn tấn công mở tràn kết nối làm cạn tài nguyên. */
+    public static final int MAX_CLIENTS = 200;
 
     private final int port;
     private final UserDao userDao;
     private final MessageDao messageDao;
     private final AuthService auth;
-    private final ExecutorService pool = Executors.newCachedThreadPool();
+    private final ExecutorService pool = Executors.newFixedThreadPool(MAX_CLIENTS);
     /** username -> handler của người đang online. */
     private final Map<String, ClientHandler> online = new ConcurrentHashMap<>();
     private volatile ServerSocket serverSocket;
