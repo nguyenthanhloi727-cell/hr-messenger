@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -54,6 +55,7 @@ public class ChatClient implements AutoCloseable {
     private ObjectInputStream in;
     private Thread readerThread;
     private ScheduledExecutorService heartbeat;
+    private ExecutorService pushDispatcher;
     private volatile boolean running;
 
     private final Map<String, CompletableFuture<Packet>> pending = new ConcurrentHashMap<>();
@@ -78,6 +80,12 @@ public class ChatClient implements AutoCloseable {
         in.setObjectInputFilter(ObjectInputFilter.Config.createFilter(
                 "com.hr.messenger.common.*;java.lang.*;java.util.*;maxdepth=10;!*"));
         running = true;
+
+        pushDispatcher = Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "chat-client-push-dispatch");
+            t.setDaemon(true);
+            return t;
+        });
 
         readerThread = new Thread(this::readLoop, "chat-client-reader");
         readerThread.setDaemon(true);
@@ -173,7 +181,10 @@ public class ChatClient implements AutoCloseable {
         }
         Consumer<Packet> listener = pushListeners.get(p.type);
         if (listener != null) {
-            listener.accept(p);
+            // Chạy trên luồng riêng: listener (ví dụ giải mã tin) có thể gọi lại sendAndWait
+            // (ví dụ GET_PUBLIC_KEY) — nếu chạy ngay trên luồng đọc này sẽ tự khóa chính mình,
+            // vì future đó chỉ được hoàn tất khi luồng đọc tiếp tục đọc gói tiếp theo.
+            pushDispatcher.execute(() -> listener.accept(p));
         }
     }
 
@@ -189,6 +200,9 @@ public class ChatClient implements AutoCloseable {
         running = false;
         if (heartbeat != null) {
             heartbeat.shutdownNow();
+        }
+        if (pushDispatcher != null) {
+            pushDispatcher.shutdownNow();
         }
         for (CompletableFuture<Packet> f : pending.values()) {
             f.cancel(false);
