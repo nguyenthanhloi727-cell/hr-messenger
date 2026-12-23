@@ -11,10 +11,41 @@ public class AuthService {
         }
     }
 
+    /** Tên biến môi trường chứa tài khoản admin tạo sẵn lúc khởi động server. */
+    public static final String ADMIN_USERNAME_ENV = "HR_ADMIN_USERNAME";
+    public static final String ADMIN_PASSWORD_ENV = "HR_ADMIN_PASSWORD";
+    private static final String DEFAULT_ADMIN_USERNAME = "admin";
+
     private final UserDao users;
 
     public AuthService(UserDao users) {
         this.users = users;
+        ensureAdminAccount();
+    }
+
+    /**
+     * Tạo sẵn tài khoản HR_ADMIN lúc khởi động từ biến môi trường {@link #ADMIN_USERNAME_ENV} /
+     * {@link #ADMIN_PASSWORD_ENV}, thay cho việc lấy người đăng ký đầu tiên làm admin.
+     * Mật khẩu admin không viết cứng trong code: không đặt {@link #ADMIN_PASSWORD_ENV} thì bỏ qua.
+     */
+    private void ensureAdminAccount() {
+        String password = System.getenv(ADMIN_PASSWORD_ENV);
+        if (password == null || password.isEmpty()) {
+            return;
+        }
+        String username = System.getenv(ADMIN_USERNAME_ENV);
+        if (username == null || username.isEmpty()) {
+            username = DEFAULT_ADMIN_USERNAME;
+        }
+        if (users.findByUsername(username) != null) {
+            return;
+        }
+        // Khóa công khai thật sự sẽ do client của admin cung cấp khi đăng nhập lần đầu;
+        // sinh tạm một cặp RSA ở đây chỉ để thỏa ràng buộc UserAccount cần publicKey.
+        String publicKeyBase64 = CryptoUtil.encodePublicKey(CryptoUtil.newRsaKeyPair().getPublic());
+        UserAccount admin = new UserAccount(username, CryptoUtil.hashPassword(password.toCharArray()),
+                Role.HR_ADMIN, publicKeyBase64);
+        users.insert(admin);
     }
 
     public UserAccount register(String username, char[] password, String publicKeyBase64) throws AuthException {
@@ -27,10 +58,8 @@ public class AuthService {
         if (publicKeyBase64 == null || publicKeyBase64.isEmpty()) {
             throw new AuthException("Thiếu khóa công khai");
         }
-        // Người đăng ký đầu tiên là HR_ADMIN, còn lại là HR_STAFF.
-        // TODO: thực tế nên để admin tạo tài khoản thay vì cho tự đăng ký.
-        Role role = users.count() == 0 ? Role.HR_ADMIN : Role.HR_STAFF;
-        UserAccount acc = new UserAccount(username, CryptoUtil.hashPassword(password), role, publicKeyBase64);
+        // Tự đăng ký chỉ tạo được HR_STAFF; admin phải được tạo sẵn lúc khởi động server.
+        UserAccount acc = new UserAccount(username, CryptoUtil.hashPassword(password), Role.HR_STAFF, publicKeyBase64);
         if (!users.insert(acc)) {
             throw new AuthException("Tên đăng nhập đã tồn tại");
         }
