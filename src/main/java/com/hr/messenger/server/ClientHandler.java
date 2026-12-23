@@ -1,0 +1,193 @@
+package com.hr.messenger.server;
+
+import com.hr.messenger.common.Packet;
+import com.hr.messenger.common.PacketType;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.ObjectInputFilter;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.net.Socket;
+import java.net.SocketException;
+
+/** Xử lý một client: đọc gói -> kiểm quyền -> làm việc -> trả lời. */
+public class ClientHandler implements Runnable {
+    private static final int MAX_BODY = 20_000; // giới hạn kích thước bản mã
+    private static final int HISTORY_LIMIT = 200;
+
+    private final Socket socket;
+    private final ChatServer server;
+    private ObjectOutputStream out;
+    private UserAccount user; // null cho tới khi đăng nhập thành công
+
+    public ClientHandler(Socket socket, ChatServer server) {
+        this.socket = socket;
+        this.server = server;
+    }
+
+    @Override
+    public void run() {
+        try (socket) {
+            out = new ObjectOutputStream(socket.getOutputStream());
+            out.flush();
+            ObjectInputStream in = new ObjectInputStream(socket.getInputStream());
+            // Chỉ cho giải tuần tự hóa các lớp của mình + java.lang/java.util (chống tấn công deserialization).
+            in.setObjectInputFilter(ObjectInputFilter.Config.createFilter(
+                    "com.hr.messenger.common.*;java.lang.*;java.util.*;maxdepth=10;!*"));
+            while (true) {
+                Packet p = (Packet) in.readObject();
+                handle(p);
+            }
+        } catch (EOFException | SocketException e) {
+            // client ngắt kết nối, bình thường
+        } catch (IOException | ClassNotFoundException | ClassCastException e) {
+            ChatServer.log("lỗi client: " + e.getClass().getSimpleName());
+        } finally {
+            if (user != null) {
+                server.markOffline(user.getUsername(), this);
+                ChatServer.log(user.getUsername() + " offline");
+            }
+        }
+    }
+
+    private void handle(Packet p) {
+        if (p == null || p.type == null) {
+            send(Packet.error("Gói tin không hợp lệ"));
+            return;
+        }
+        if (!AccessControl.isAllowed(user == null ? null : user.getRole(), p.type)) {
+            send(Packet.error("Bạn không có quyền thực hiện thao tác này"));
+            return;
+        }
+        switch (p.type) {
+            case REGISTER -> onRegister(p);
+            case LOGIN -> onLogin(p);
+            case LOGOUT -> onLogout();
+            case GET_PUBLIC_KEY -> onGetPublicKey(p);
+            case SEND_MESSAGE -> onSendMessage(p);
+            case GET_HISTORY -> onGetHistory(p);
+            case USER_LIST -> onUserList();
+            case ADMIN_LOCK_USER -> send(Packet.error("TODO: khóa/mở khóa tài khoản"));
+            case ADMIN_SET_ROLE -> send(Packet.error("TODO: đổi vai trò"));
+            default -> send(Packet.error("Loại gói không hỗ trợ"));
+        }
+    }
+
+    private void onRegister(Packet p) {
+        try {
+            server.auth().register(p.from, p.body == null ? null : p.body.toCharArray(), p.extra.get("publicKey"));
+            send(Packet.ok("Đăng ký thành công"));
+        } catch (AuthService.AuthException e) {
+            send(Packet.error(e.getMessage()));
+        }
+    }
+
+    private void onLogin(Packet p) {
+        try {
+            UserAccount acc = server.auth().login(p.from, p.body == null ? null : p.body.toCharArray());
+            this.user = acc;
+            server.markOnline(acc.getUsername(), this);
+            Packet ok = Packet.ok("Đăng nhập thành công");
+            ok.extra.put("role", acc.getRole().name());
+            ok.extra.put("publicKey", acc.getPublicKey());
+            send(ok);
+            ChatServer.log(acc.getUsername() + " online");
+        } catch (AuthService.AuthException e) {
+            send(Packet.error(e.getMessage()));
+        }
+    }
+
+    private void onLogout() {
+        if (user != null) {
+            server.markOffline(user.getUsername(), this);
+            user = null;
+        }
+        send(Packet.ok("Đã đăng xuất"));
+    }
+
+    private void onGetPublicKey(Packet p) {
+        UserAccount target = p.to == null ? null : server.users().findByUsername(p.to);
+        if (target == null) {
+            send(Packet.error("Không có người dùng " + p.to));
+            return;
+        }
+        Packet r = new Packet(PacketType.PUBLIC_KEY);
+        r.to = target.getUsername();
+        r.extra.put("publicKey", target.getPublicKey());
+        send(r);
+    }
+
+    private void onSendMessage(Packet p) {
+        UserAccount target = p.to == null ? null : server.users().findByUsername(p.to);
+        if (target == null || target.isLocked()) {
+            send(Packet.error("Người nhận không tồn tại hoặc đã bị khóa"));
+            return;
+        }
+        if (p.body == null || p.body.isEmpty() || p.body.length() > MAX_BODY
+                || p.keyForSender == null || p.keyForRecipient == null) {
+            send(Packet.error("Tin nhắn không hợp lệ"));
+            return;
+        }
+        StoredMessage m = new StoredMessage();
+        m.sender = user.getUsername();          // lấy từ phiên đăng nhập, KHÔNG tin p.from của client
+        m.recipient = target.getUsername();
+        m.body = p.body;
+        m.keyForSender = p.keyForSender;
+        m.keyForRecipient = p.keyForRecipient;
+        m.timestamp = System.currentTimeMillis();
+        server.messages().save(m);
+
+        Packet in = toPacket(m, PacketType.INCOMING_MESSAGE);
+        boolean delivered = server.deliver(target.getUsername(), in);
+        send(Packet.ok(delivered ? "Đã gửi" : "Đã lưu, người nhận đang offline"));
+    }
+
+    private void onGetHistory(Packet p) {
+        if (p.to == null) {
+            send(Packet.error("Thiếu người đối thoại"));
+            return;
+        }
+        // Chỉ trả cuộc trò chuyện của CHÍNH người đang đăng nhập với p.to.
+        Packet r = new Packet(PacketType.HISTORY);
+        r.to = p.to;
+        for (StoredMessage m : server.messages().history(user.getUsername(), p.to, HISTORY_LIMIT)) {
+            r.items.add(toPacket(m, PacketType.INCOMING_MESSAGE));
+        }
+        send(r);
+    }
+
+    private void onUserList() {
+        Packet r = new Packet(PacketType.USER_LIST);
+        for (UserAccount u : server.users().findAll()) {
+            Packet item = new Packet();
+            item.from = u.getUsername();
+            item.extra.put("role", u.getRole().name());
+            item.extra.put("online", String.valueOf(false)); // TODO: lấy trạng thái online từ ChatServer
+            r.items.add(item);
+        }
+        send(r);
+    }
+
+    private static Packet toPacket(StoredMessage m, PacketType type) {
+        Packet p = new Packet(type);
+        p.from = m.sender;
+        p.to = m.recipient;
+        p.body = m.body;
+        p.keyForSender = m.keyForSender;
+        p.keyForRecipient = m.keyForRecipient;
+        p.timestamp = m.timestamp;
+        return p;
+    }
+
+    /** Gửi một gói cho client này (nhiều luồng có thể gọi cùng lúc nên synchronized). */
+    synchronized boolean send(Packet p) {
+        try {
+            out.writeObject(p);
+            out.flush();
+            out.reset(); // tránh ObjectOutputStream cache đối tượng cũ
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+}
