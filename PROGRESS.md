@@ -20,7 +20,7 @@
 
 | STT | Task | File chính | Test nhanh | Trạng thái |
 |---|---|---|---|---|
-| HR-01 | Sequence diagram + bảng giao thức mở rộng (mục 7, 9 PLAN.md) | `docs/sequence-diagrams.md` (mới) | Đọc lại khớp đúng 4 luồng: login, gửi tin, offline, bị kick | Chưa làm |
+| HR-01 | Sequence diagram + bảng giao thức mở rộng (mục 7, 9 PLAN.md) | `docs/sequence-diagrams.md` (mới) | Đọc lại khớp đúng 4 luồng: login, gửi tin, offline, bị kick | Xong |
 | HR-02 | `Packet` thêm trường `requestId` | `common/Packet.java` | `mvn -q compile` | Chưa làm |
 | HR-03 | `PacketType` thêm `PING`, `ONLINE_LIST`, `USER_STATUS`, `ADMIN_SET_ROLE` (nếu thiếu) | `common/PacketType.java` | `mvn -q compile` | Chưa làm |
 | HR-04 | `AuthService`: admin tạo sẵn lúc khởi động từ biến môi trường, bỏ "người đăng ký đầu tiên làm admin" | `server/AuthService.java` | Unit test: khởi động server, admin login được, user thường đăng ký không thành admin | Chưa làm |
