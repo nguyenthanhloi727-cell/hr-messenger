@@ -40,7 +40,7 @@
 | HR-18 | NetBeans: `AdminFrame` (JFrame Form) — khoá/mở khoá user, đổi vai trò, danh sách online | `client/ui/AdminFrame.form`, `client/ui/AdminFrame.java` (mới) | Admin khoá 1 user → phiên user đó đang mở bị đóng ngay (kick) | Xong |
 | HR-19 | Offline delivery: cờ `delivered=false`, gửi bù khi người nhận online lại, phát `USER_STATUS` | `server/ClientHandler.java`, `server/SqlMessageDao.java`, `client/ChatFrame.java` | Gửi tin cho user offline → tin có `delivered=false`; user đó online lại nhận được bù | Xong |
 | HR-20 | Fingerprint khoá công khai hiển thị trong `ChatFrame` để đối chiếu | `client/ui/ChatFrame.java`, `crypto/KeyStoreManager.java` | 2 client đối chiếu fingerprint khớp nhau | Xong |
-| HR-21 | Chạy đủ bộ test mục 10 PLAN.md, ghi lại kết quả | `docs/TESTS.md` (mới) | Tất cả ca test mục 10 PLAN.md pass, có ghi chú | Chưa làm |
+| HR-21 | Chạy đủ bộ test mục 10 PLAN.md, ghi lại kết quả | `docs/TESTS.md` (mới) | Tất cả ca test mục 10 PLAN.md pass, có ghi chú | Xong |
 | HR-22 | Hoàn thiện báo cáo: sequence diagram cuối cùng, bảng giao thức, bảng test case | `docs/REPORT.md` (mới) hoặc file báo cáo nhóm yêu cầu | Đọc lại đủ 3 mục theo yêu cầu mục 10 PLAN.md | Chưa làm |
 
 ## Ghi chú chống chồng chéo
