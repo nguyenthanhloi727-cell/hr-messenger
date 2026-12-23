@@ -37,7 +37,7 @@
 | HR-15 | `client/ClientMain` — điểm khởi chạy client (console tạm, chưa có UI) | `client/ClientMain.java` (mới) | Chạy `ClientMain`, login + gửi/nhận tin qua console | Xong |
 | HR-16 | NetBeans: `LoginFrame` (JFrame Form) nối `ClientSession` | `client/ui/LoginFrame.form`, `client/ui/LoginFrame.java` (mới) | Mở NetBeans chạy thử, login đúng/sai đều phản hồi đúng trên UI | Xong |
 | HR-17 | NetBeans: `ChatFrame` (JFrame Form) — gửi/nhận tin, lịch sử, `invokeLater` khi cập nhật UI từ luồng nền | `client/ui/ChatFrame.form`, `client/ui/ChatFrame.java` (mới) | 2 client Swing chat qua lại được, không treo UI | Xong |
-| HR-18 | NetBeans: `AdminFrame` (JFrame Form) — khoá/mở khoá user, đổi vai trò, danh sách online | `client/ui/AdminFrame.form`, `client/ui/AdminFrame.java` (mới) | Admin khoá 1 user → phiên user đó đang mở bị đóng ngay (kick) | Chưa làm |
+| HR-18 | NetBeans: `AdminFrame` (JFrame Form) — khoá/mở khoá user, đổi vai trò, danh sách online | `client/ui/AdminFrame.form`, `client/ui/AdminFrame.java` (mới) | Admin khoá 1 user → phiên user đó đang mở bị đóng ngay (kick) | Xong |
 | HR-19 | Offline delivery: cờ `delivered=false`, gửi bù khi người nhận online lại, phát `USER_STATUS` | `server/ClientHandler.java`, `server/SqlMessageDao.java`, `client/ChatFrame.java` | Gửi tin cho user offline → tin có `delivered=false`; user đó online lại nhận được bù | Chưa làm |
 | HR-20 | Fingerprint khoá công khai hiển thị trong `ChatFrame` để đối chiếu | `client/ui/ChatFrame.java`, `crypto/KeyStoreManager.java` | 2 client đối chiếu fingerprint khớp nhau | Chưa làm |
 | HR-21 | Chạy đủ bộ test mục 10 PLAN.md, ghi lại kết quả | `docs/TESTS.md` (mới) | Tất cả ca test mục 10 PLAN.md pass, có ghi chú | Chưa làm |

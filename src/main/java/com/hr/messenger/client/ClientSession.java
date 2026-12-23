@@ -127,6 +127,48 @@ public class ClientSession {
         return result;
     }
 
+    /** Chỉ HR_ADMIN: toàn bộ user kèm vai trò, trạng thái online, trạng thái khóa. */
+    public List<UserInfo> listUsers() throws IOException, InterruptedException, TimeoutException {
+        requireLoggedIn();
+        Packet reply = chatClient.sendAndWait(new Packet(PacketType.USER_LIST), DEFAULT_TIMEOUT_MS);
+        if (reply.type != PacketType.USER_LIST) {
+            throw new IOException(reply.text != null ? reply.text : "Không lấy được danh sách người dùng");
+        }
+        List<UserInfo> result = new ArrayList<>();
+        for (Packet item : reply.items) {
+            result.add(new UserInfo(item.from, Role.valueOf(item.extra.get("role")),
+                    Boolean.parseBoolean(item.extra.get("online")),
+                    Boolean.parseBoolean(item.extra.get("locked"))));
+        }
+        return result;
+    }
+
+    /** Chỉ HR_ADMIN: khóa/mở khóa {@code username}; nếu khóa, server kick ngay phiên đang mở của họ. */
+    public void setUserLocked(String username, boolean locked)
+            throws IOException, InterruptedException, TimeoutException {
+        requireLoggedIn();
+        Packet p = new Packet(PacketType.ADMIN_LOCK_USER);
+        p.to = username;
+        p.extra.put("locked", String.valueOf(locked));
+        Packet reply = chatClient.sendAndWait(p, DEFAULT_TIMEOUT_MS);
+        if (reply.type != PacketType.OK) {
+            throw new IOException(reply.text != null ? reply.text : "Khóa/mở khóa thất bại");
+        }
+    }
+
+    /** Chỉ HR_ADMIN: đổi vai trò của {@code username}. */
+    public void setUserRole(String username, Role role)
+            throws IOException, InterruptedException, TimeoutException {
+        requireLoggedIn();
+        Packet p = new Packet(PacketType.ADMIN_SET_ROLE);
+        p.to = username;
+        p.extra.put("role", role.name());
+        Packet reply = chatClient.sendAndWait(p, DEFAULT_TIMEOUT_MS);
+        if (reply.type != PacketType.OK) {
+            throw new IOException(reply.text != null ? reply.text : "Đổi vai trò thất bại");
+        }
+    }
+
     /** Đăng ký nơi nhận tin mới server đẩy tới (đã giải mã sẵn) khi mình đang online. */
     public void onIncomingMessage(Consumer<ChatMessage> listener) {
         this.incomingMessageListener = listener;
@@ -182,5 +224,9 @@ public class ClientSession {
 
     /** Một tin đã giải mã xong, dùng để hiển thị trên giao diện. */
     public record ChatMessage(String from, String to, String text, long timestamp) {
+    }
+
+    /** Thông tin một user, dùng để hiển thị trong {@code AdminFrame}. */
+    public record UserInfo(String username, Role role, boolean online, boolean locked) {
     }
 }

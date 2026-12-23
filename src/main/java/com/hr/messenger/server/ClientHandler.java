@@ -2,6 +2,7 @@ package com.hr.messenger.server;
 
 import com.hr.messenger.common.Packet;
 import com.hr.messenger.common.PacketType;
+import com.hr.messenger.common.Role;
 import com.hr.messenger.crypto.MessageCrypto;
 import java.io.EOFException;
 import java.io.IOException;
@@ -83,8 +84,8 @@ public class ClientHandler implements Runnable {
             case SEND_MESSAGE -> onSendMessage(p);
             case GET_HISTORY -> onGetHistory(p);
             case USER_LIST -> onUserList(p);
-            case ADMIN_LOCK_USER -> reply(p, Packet.error("TODO: khóa/mở khóa tài khoản"));
-            case ADMIN_SET_ROLE -> reply(p, Packet.error("TODO: đổi vai trò"));
+            case ADMIN_LOCK_USER -> onAdminLockUser(p);
+            case ADMIN_SET_ROLE -> onAdminSetRole(p);
             default -> reply(p, Packet.error("Loại gói không hỗ trợ"));
         }
     }
@@ -179,10 +180,46 @@ public class ClientHandler implements Runnable {
             Packet item = new Packet();
             item.from = u.getUsername();
             item.extra.put("role", u.getRole().name());
-            item.extra.put("online", String.valueOf(false)); // TODO: lấy trạng thái online từ ChatServer
+            item.extra.put("online", String.valueOf(server.isOnline(u.getUsername())));
+            item.extra.put("locked", String.valueOf(u.isLocked()));
             r.items.add(item);
         }
         reply(p, r);
+    }
+
+    /** Chỉ HR_ADMIN (đã kiểm ở AccessControl): khóa/mở khóa tài khoản; khóa thì kick phiên đang mở ngay. */
+    private void onAdminLockUser(Packet p) {
+        UserAccount target = p.to == null ? null : server.users().findByUsername(p.to);
+        boolean locked = Boolean.parseBoolean(p.extra.get("locked"));
+        if (target == null) {
+            reply(p, Packet.error("Không có người dùng " + p.to));
+            return;
+        }
+        target.setLocked(locked);
+        server.users().update(target);
+        if (locked) {
+            server.kick(target.getUsername());
+        }
+        reply(p, Packet.ok(locked ? "Đã khóa " + target.getUsername() : "Đã mở khóa " + target.getUsername()));
+    }
+
+    /** Chỉ HR_ADMIN (đã kiểm ở AccessControl): đổi vai trò tài khoản. */
+    private void onAdminSetRole(Packet p) {
+        UserAccount target = p.to == null ? null : server.users().findByUsername(p.to);
+        if (target == null) {
+            reply(p, Packet.error("Không có người dùng " + p.to));
+            return;
+        }
+        Role role;
+        try {
+            role = Role.valueOf(p.extra.get("role"));
+        } catch (IllegalArgumentException | NullPointerException e) {
+            reply(p, Packet.error("Vai trò không hợp lệ"));
+            return;
+        }
+        target.setRole(role);
+        server.users().update(target);
+        reply(p, Packet.ok("Đã đổi vai trò " + target.getUsername() + " thành " + role));
     }
 
     private static Packet toPacket(StoredMessage m, PacketType type) {
@@ -195,6 +232,15 @@ public class ClientHandler implements Runnable {
         p.extra.put(MessageCrypto.SIG_KEY, m.sig);
         p.timestamp = m.timestamp;
         return p;
+    }
+
+    /** Đóng socket ngay (dùng khi admin khóa tài khoản); vòng lặp đọc ở {@link #run} sẽ tự dọn dẹp (markOffline). */
+    void disconnect() {
+        try {
+            socket.close();
+        } catch (IOException ignored) {
+            // đang kick, không cần báo lỗi
+        }
     }
 
     /** Gửi gói trả lời, ghép requestId của gói yêu cầu để client khớp đúng với gói đã gửi. */

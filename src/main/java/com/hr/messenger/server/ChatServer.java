@@ -87,10 +87,22 @@ public class ChatServer {
     void markOnline(String username, ClientHandler h) { online.put(username, h); }
     void markOffline(String username, ClientHandler h) { online.remove(username, h); }
 
+    boolean isOnline(String username) { return online.containsKey(username); }
+
     /** Đẩy gói tới người nhận nếu họ đang online. @return true nếu đã gửi. */
     boolean deliver(String username, Packet p) {
         ClientHandler h = online.get(username);
         return h != null && h.send(p);
+    }
+
+    /** Đóng ngay phiên đang mở của {@code username} nếu đang online (dùng khi admin khóa tài khoản). */
+    boolean kick(String username) {
+        ClientHandler h = online.get(username);
+        if (h == null) {
+            return false;
+        }
+        h.disconnect();
+        return true;
     }
 
     static void log(String s) {
