@@ -45,7 +45,13 @@ public class ClientHandler implements Runnable {
                     "com.hr.messenger.common.*;java.lang.*;java.util.*;maxdepth=10;!*"));
             while (true) {
                 Packet p = (Packet) in.readObject();
-                handle(p);
+                try {
+                    handle(p);
+                } catch (RuntimeException e) {
+                    // Lỗi CSDL / gói sai cấu trúc: trả lỗi cho đúng yêu cầu này, không để chết cả phiên.
+                    ChatServer.log("lỗi xử lý " + (p == null ? "?" : p.type) + ": " + e.getClass().getSimpleName());
+                    reply(p, Packet.error("Lỗi máy chủ, thử lại sau"));
+                }
             }
         } catch (SocketTimeoutException e) {
             // quá SO_TIMEOUT_MS không nhận được gói nào (kể cả PING) -> coi như mất kết nối
@@ -56,8 +62,10 @@ public class ClientHandler implements Runnable {
             ChatServer.log("lỗi client: " + e.getClass().getSimpleName());
         } finally {
             if (user != null) {
-                server.markOffline(user.getUsername(), this);
-                broadcastUserStatus(user.getUsername(), false);
+                // Chỉ báo offline nếu đây vẫn là phiên đang online (phiên cũ bị đăng nhập nơi khác đè thì không báo).
+                if (server.markOffline(user.getUsername(), this)) {
+                    broadcastUserStatus(user.getUsername(), false);
+                }
                 ChatServer.log(user.getUsername() + " offline");
             }
         }
@@ -72,6 +80,15 @@ public class ClientHandler implements Runnable {
             // Heartbeat: cho phép bất kỳ lúc nào (kể cả chưa đăng nhập), không qua AccessControl.
             reply(p, Packet.ok("pong"));
             return;
+        }
+        if (user != null && p.type != PacketType.LOGOUT) {
+            // Đọc lại từ CSDL mỗi gói: đổi vai trò / khóa tài khoản có hiệu lực ngay, không chờ đăng nhập lại.
+            UserAccount fresh = server.users().findByUsername(user.getUsername());
+            if (fresh == null || fresh.isLocked()) {
+                disconnect();
+                return;
+            }
+            user = fresh;
         }
         if (!AccessControl.isAllowed(user == null ? null : user.getRole(), p.type)) {
             reply(p, Packet.error("Bạn không có quyền thực hiện thao tác này"));
@@ -108,6 +125,7 @@ public class ClientHandler implements Runnable {
             server.markOnline(acc.getUsername(), this);
             Packet ok = Packet.ok("Đăng nhập thành công");
             ok.extra.put("role", acc.getRole().name());
+            ok.extra.put("username", acc.getUsername());
             ok.extra.put("publicKey", acc.getPublicKey());
             reply(p, ok);
             deliverBacklog(acc.getUsername());
@@ -235,6 +253,10 @@ public class ClientHandler implements Runnable {
             reply(p, Packet.error("Không có người dùng " + p.to));
             return;
         }
+        if (target.getUsername().equals(user.getUsername())) {
+            reply(p, Packet.error("Không thể tự khóa chính mình"));
+            return;
+        }
         target.setLocked(locked);
         server.users().update(target);
         if (locked) {
@@ -248,6 +270,10 @@ public class ClientHandler implements Runnable {
         UserAccount target = p.to == null ? null : server.users().findByUsername(p.to);
         if (target == null) {
             reply(p, Packet.error("Không có người dùng " + p.to));
+            return;
+        }
+        if (target.getUsername().equals(user.getUsername())) {
+            reply(p, Packet.error("Không thể tự đổi vai trò của chính mình"));
             return;
         }
         Role role;

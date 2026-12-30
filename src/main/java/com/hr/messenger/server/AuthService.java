@@ -24,8 +24,13 @@ public class AuthService {
     private final UserDao users;
 
     public AuthService(UserDao users) {
+        this(users, System.getenv(ADMIN_USERNAME_ENV), System.getenv(ADMIN_PASSWORD_ENV));
+    }
+
+    /** Dùng cho test: truyền thẳng tài khoản admin tạo sẵn thay vì đọc biến môi trường. */
+    public AuthService(UserDao users, String adminUsername, String adminPassword) {
         this.users = users;
-        ensureAdminAccount();
+        ensureAdminAccount(adminUsername, adminPassword);
     }
 
     /**
@@ -33,16 +38,21 @@ public class AuthService {
      * {@link #ADMIN_PASSWORD_ENV}, thay cho việc lấy người đăng ký đầu tiên làm admin.
      * Mật khẩu admin không viết cứng trong code: không đặt {@link #ADMIN_PASSWORD_ENV} thì bỏ qua.
      */
-    private void ensureAdminAccount() {
-        String password = System.getenv(ADMIN_PASSWORD_ENV);
+    private void ensureAdminAccount(String username, String password) {
         if (password == null || password.isEmpty()) {
+            ChatServer.log("CẢNH BÁO: chưa đặt biến môi trường " + ADMIN_PASSWORD_ENV
+                    + " nên không có tài khoản admin nào được tạo sẵn.");
             return;
         }
-        String username = System.getenv(ADMIN_USERNAME_ENV);
         if (username == null || username.isEmpty()) {
             username = DEFAULT_ADMIN_USERNAME;
         }
-        if (users.findByUsername(username) != null) {
+        UserAccount existing = users.findByUsername(username);
+        if (existing != null) {
+            if (existing.getRole() != Role.HR_ADMIN) {
+                ChatServer.log("CẢNH BÁO: tài khoản '" + username + "' đã tồn tại nhưng không phải HR_ADMIN; "
+                        + "đổi " + ADMIN_USERNAME_ENV + " hoặc xóa/đổi vai trò tài khoản đó.");
+            }
             return;
         }
         // Chưa có khóa công khai: client của admin tự sinh cặp khóa ở lần đăng nhập đầu rồi gửi lên
@@ -53,6 +63,21 @@ public class AuthService {
         users.insert(admin);
     }
 
+    /** Khóa công khai phải là RSA >= 2048 bit hợp lệ: khóa rác sẽ làm mọi người nhắn cho user đó bị lỗi. */
+    private static void requireValidPublicKey(String publicKeyBase64) throws AuthException {
+        if (publicKeyBase64 == null || publicKeyBase64.isEmpty()) {
+            throw new AuthException("Thiếu khóa công khai");
+        }
+        try {
+            java.security.PublicKey k = CryptoUtil.decodePublicKey(publicKeyBase64);
+            if (!(k instanceof java.security.interfaces.RSAPublicKey rsa) || rsa.getModulus().bitLength() < 2048) {
+                throw new AuthException("Khóa công khai phải là RSA từ 2048 bit");
+            }
+        } catch (com.hr.messenger.crypto.CryptoException e) {
+            throw new AuthException("Khóa công khai không hợp lệ");
+        }
+    }
+
     public UserAccount register(String username, char[] password, String publicKeyBase64) throws AuthException {
         if (username == null || !username.matches("[A-Za-z0-9_.-]{3,32}")) {
             throw new AuthException("Tên đăng nhập 3-32 ký tự: chữ, số, _ . -");
@@ -60,9 +85,7 @@ public class AuthService {
         if (password == null || password.length < 6 || password.length > 128) {
             throw new AuthException("Mật khẩu 6-128 ký tự");
         }
-        if (publicKeyBase64 == null || publicKeyBase64.isEmpty()) {
-            throw new AuthException("Thiếu khóa công khai");
-        }
+        requireValidPublicKey(publicKeyBase64);
         // Tự đăng ký chỉ tạo được HR_STAFF; admin phải được tạo sẵn lúc khởi động server.
         UserAccount acc = new UserAccount(username, CryptoUtil.hashPassword(password), Role.HR_STAFF, publicKeyBase64);
         if (!users.insert(acc)) {
@@ -76,9 +99,7 @@ public class AuthService {
      * Đã có khóa rồi thì từ chối, không cho ghi đè (tránh thay khóa để nghe lén).
      */
     public void setPublicKeyIfMissing(UserAccount acc, String publicKeyBase64) throws AuthException {
-        if (publicKeyBase64 == null || publicKeyBase64.isEmpty()) {
-            throw new AuthException("Thiếu khóa công khai");
-        }
+        requireValidPublicKey(publicKeyBase64);
         synchronized (acc) {
             if (!acc.hasNoPublicKey()) {
                 throw new AuthException("Tài khoản đã có khóa công khai");

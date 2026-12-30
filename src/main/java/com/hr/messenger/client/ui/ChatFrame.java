@@ -40,6 +40,23 @@ public class ChatFrame extends javax.swing.JFrame {
         setTitle("Trò chuyện - " + session.getUsername() + " (" + session.getRole() + ")");
         setLocationRelativeTo(null);
         session.onIncomingMessage(this::onIncomingMessage);
+        session.onDisconnected(this::onMatKetNoi);
+    }
+
+    /**
+     * Kết nối bị đứt ngoài ý muốn (server dừng, mất mạng, hoặc admin khóa tài khoản nên bị kick):
+     * báo cho người dùng rồi quay về màn hình đăng nhập thay vì để màn hình "đơ" và mọi thao tác báo timeout.
+     */
+    private void onMatKetNoi() {
+        SwingUtilities.invokeLater(() -> {
+            JOptionPane.showMessageDialog(this,
+                    "Mất kết nối tới server (server dừng, mạng lỗi hoặc tài khoản bị khóa).\nVui lòng đăng nhập lại.",
+                    "Mất kết nối", JOptionPane.WARNING_MESSAGE);
+            dispose();
+            if (onLogout != null) {
+                onLogout.run();
+            }
+        });
     }
 
     /**

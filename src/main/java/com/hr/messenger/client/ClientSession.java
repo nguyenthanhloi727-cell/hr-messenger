@@ -26,6 +26,8 @@ import java.util.function.Consumer;
 public class ClientSession {
 
     private static final long DEFAULT_TIMEOUT_MS = 10_000;
+    /** Server giới hạn bản mã 20.000 ký tự Base64 (~14.000 byte bản rõ); chừa dư cho IV/tag GCM. */
+    static final int MAX_PLAIN_BYTES = 14_000;
 
     private final ChatClient chatClient;
     private final KeyStoreManager keyStoreManager;
@@ -102,8 +104,10 @@ public class ClientSession {
             throw e;
         }
         this.role = Role.valueOf(reply.extra.get("role"));
-        this.username = user;
-        publicKeyCache.put(user, keyPair.getPublic());
+        // Server (SQL Server so khớp không phân biệt hoa/thường) trả tên chuẩn: dùng nó để nhận ra tin của chính mình.
+        String canonical = reply.extra.get("username");
+        this.username = canonical != null && !canonical.isEmpty() ? canonical : user;
+        publicKeyCache.put(this.username, keyPair.getPublic());
         flushPendingIncoming();
     }
 
@@ -142,6 +146,16 @@ public class ClientSession {
         return kp;
     }
 
+    /** Báo khi kết nối tới server bị đứt ngoài ý muốn (server dừng, mất mạng, bị admin khóa/kick). */
+    public void onDisconnected(Runnable listener) {
+        chatClient.onDisconnected(listener);
+    }
+
+    /** Đóng hẳn kết nối (gọi sau {@link #logout()}, hoặc khi bỏ phiên) để không rò socket và luồng heartbeat. */
+    public void close() {
+        chatClient.close();
+    }
+
     /** Đăng xuất, xóa trạng thái phiên (không xóa file khóa riêng đã lưu trên máy). */
     public void logout() throws IOException, InterruptedException, TimeoutException {
         if (!isLoggedIn()) {
@@ -161,6 +175,9 @@ public class ClientSession {
     public void sendMessage(String to, String plainText)
             throws IOException, InterruptedException, TimeoutException, CryptoException {
         requireLoggedIn();
+        if (plainText.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_PLAIN_BYTES) {
+            throw new IOException("Tin nhắn quá dài (tối đa khoảng " + MAX_PLAIN_BYTES / 1000 + " KB)");
+        }
         PublicKey recipientPub = publicKeyOf(to);
         Packet p = new Packet(PacketType.SEND_MESSAGE);
         p.to = to;
@@ -183,7 +200,12 @@ public class ClientSession {
         }
         List<ChatMessage> result = new ArrayList<>();
         for (Packet item : reply.items) {
-            result.add(decrypt(item));
+            try {
+                result.add(decrypt(item));
+            } catch (CryptoException e) {
+                // Một tin hỏng/sai chữ ký không được làm mất cả lịch sử: hiện dòng báo thay cho tin đó.
+                result.add(new ChatMessage(item.from, item.to, "[Không giải mã được tin này]", item.timestamp));
+            }
         }
         return result;
     }

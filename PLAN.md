@@ -110,6 +110,7 @@ Mỗi gói có `requestId` để ghép gói trả lời với đúng yêu cầu,
 |---|---|---|
 | REGISTER (nếu còn tự đăng ký) / LOGIN / LOGOUT | C→S | Xác thực |
 | GET_PUBLIC_KEY / PUBLIC_KEY | C↔S | Lấy khóa công khai |
+| SET_PUBLIC_KEY | C→S | Tài khoản tạo sẵn (admin) đăng ký khóa công khai một lần ở lần đăng nhập đầu; server từ chối nếu đã có khóa |
 | SEND_MESSAGE | C→S | Gửi tin |
 | INCOMING_MESSAGE | S→C | Đẩy tin tới người nhận đang online |
 | GET_HISTORY / HISTORY | C↔S | Lịch sử, 50 tin một lần |
@@ -206,3 +207,6 @@ Kiểu dữ liệu gợi ý: `NVARCHAR` cho chuỗi tiếng Việt, `DATETIME2` 
 ## 14. Hạn chế đã biết
 - Nếu E2E: khóa riêng nằm trên một máy; đăng nhập máy khác hoặc quên mật khẩu thì không đọc lại được lịch sử cũ.
 - Chỉ nhắn tin 1-1, chưa có nhóm.
+- Mỗi tài khoản chỉ một phiên: đăng nhập nơi khác thì phiên cũ bị đóng. Admin không thể tự khóa / tự đổi vai trò của chính mình (tránh mất hết admin).
+- Vai trò và trạng thái khóa được server đọc lại mỗi gói tin, nên đổi vai trò/khóa có hiệu lực ngay với phiên đang mở.
+- Lịch sử chat: tin không giải mã được hiển thị "[Không giải mã được tin này]" thay vì làm hỏng cả lịch sử.

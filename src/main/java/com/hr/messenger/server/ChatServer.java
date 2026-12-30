@@ -39,16 +39,25 @@ public class ChatServer {
     private volatile ServerSocket serverSocket;
     private volatile boolean running;
 
+    private final SSLServerSocketFactory socketFactory; // null = nạp keystore từ biến môi trường lúc start()
+
     public ChatServer(int port, UserDao userDao, MessageDao messageDao) {
+        this(port, userDao, messageDao, new AuthService(userDao), null);
+    }
+
+    /** Dùng cho test tích hợp: truyền sẵn AuthService (admin tạo sẵn) và factory TLS thay vì đọc biến môi trường. */
+    public ChatServer(int port, UserDao userDao, MessageDao messageDao, AuthService auth,
+            SSLServerSocketFactory socketFactory) {
         this.port = port;
         this.userDao = userDao;
         this.messageDao = messageDao;
-        this.auth = new AuthService(userDao);
+        this.auth = auth;
+        this.socketFactory = socketFactory;
     }
 
     public void start() throws IOException {
         try {
-            SSLServerSocketFactory factory = createSslServerSocketFactory();
+            SSLServerSocketFactory factory = socketFactory != null ? socketFactory : createSslServerSocketFactory();
             serverSocket = factory.createServerSocket(port);
         } catch (GeneralSecurityException e) {
             throw new IOException("Không khởi tạo được TLS cho server", e);
@@ -84,8 +93,16 @@ public class ChatServer {
     MessageDao messages() { return messageDao; }
     AuthService auth() { return auth; }
 
-    void markOnline(String username, ClientHandler h) { online.put(username, h); }
-    void markOffline(String username, ClientHandler h) { online.remove(username, h); }
+    /** Mỗi tài khoản một phiên: phiên cũ (nếu có) bị đóng để không còn phiên "ma" không nhận được tin đẩy. */
+    void markOnline(String username, ClientHandler h) {
+        ClientHandler old = online.put(username, h);
+        if (old != null && old != h) {
+            old.disconnect();
+        }
+    }
+
+    /** @return true nếu {@code h} đúng là phiên đang online của {@code username} và đã được gỡ. */
+    boolean markOffline(String username, ClientHandler h) { return online.remove(username, h); }
 
     boolean isOnline(String username) { return online.containsKey(username); }
 

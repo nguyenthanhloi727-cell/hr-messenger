@@ -57,6 +57,8 @@ public class ChatClient implements AutoCloseable {
     private ScheduledExecutorService heartbeat;
     private ExecutorService pushDispatcher;
     private volatile boolean running;
+    private volatile boolean closedByUser;
+    private final java.util.List<Runnable> disconnectListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private final Map<String, CompletableFuture<Packet>> pending = new ConcurrentHashMap<>();
     private final Map<PacketType, Consumer<Packet>> pushListeners = new ConcurrentHashMap<>();
@@ -112,6 +114,10 @@ public class ChatClient implements AutoCloseable {
             p.requestId = UUID.randomUUID().toString();
         }
         CompletableFuture<Packet> future = new CompletableFuture<>();
+        if (!isConnected()) {
+            future.completeExceptionally(new IOException("Mất kết nối tới server"));
+            return future;
+        }
         pending.put(p.requestId, future);
         try {
             writePacket(p);
@@ -140,6 +146,14 @@ public class ChatClient implements AutoCloseable {
         return sendAndWait(p, DEFAULT_REQUEST_TIMEOUT_MS);
     }
 
+    /**
+     * Đăng ký nơi được báo khi kết nối bị ĐỨT ngoài ý muốn (server dừng, mất mạng, bị kick do admin khóa tài khoản).
+     * Không gọi khi chính client chủ động {@link #close()}. Gọi trên luồng đọc nền, không phải luồng giao diện.
+     */
+    public void onDisconnected(Runnable listener) {
+        disconnectListeners.add(listener);
+    }
+
     /** Đăng ký nơi nhận các gói server tự đẩy (không phải trả lời 1 request) theo loại. */
     public void onPush(PacketType type, Consumer<Packet> listener) {
         pushListeners.put(type, listener);
@@ -165,6 +179,21 @@ public class ChatClient implements AutoCloseable {
             // mất kết nối hoặc gói không hợp lệ: dừng luồng đọc
         } finally {
             running = false;
+            // Đánh thức mọi request đang chờ ngay, khỏi phải đợi hết timeout 10 giây.
+            IOException lost = new IOException("Mất kết nối tới server");
+            for (CompletableFuture<Packet> f : pending.values()) {
+                f.completeExceptionally(lost);
+            }
+            pending.clear();
+            if (!closedByUser) {
+                for (Runnable l : disconnectListeners) {
+                    try {
+                        l.run();
+                    } catch (RuntimeException ignored) {
+                        // listener giao diện lỗi không được làm hỏng việc dọn dẹp
+                    }
+                }
+            }
         }
     }
 
@@ -197,6 +226,7 @@ public class ChatClient implements AutoCloseable {
 
     @Override
     public void close() {
+        closedByUser = true;
         running = false;
         if (heartbeat != null) {
             heartbeat.shutdownNow();

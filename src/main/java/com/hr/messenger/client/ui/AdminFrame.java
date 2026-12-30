@@ -5,6 +5,8 @@ import com.hr.messenger.client.ClientSession.UserInfo;
 import com.hr.messenger.common.Role;
 
 import java.util.List;
+import javax.swing.JOptionPane;
+import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 
 /**
@@ -33,7 +35,24 @@ public class AdminFrame extends javax.swing.JFrame {
         setTitle("Quản trị - " + session.getUsername());
         cboVaiTro.setModel(new javax.swing.DefaultComboBoxModel<>(Role.values()));
         setLocationRelativeTo(null);
+        session.onDisconnected(this::onMatKetNoi);
         taiDanhSach();
+    }
+
+    /**
+     * Kết nối bị đứt ngoài ý muốn (server dừng, mất mạng, hoặc admin khóa tài khoản nên bị kick):
+     * báo cho người dùng rồi quay về màn hình đăng nhập thay vì để màn hình "đơ" và mọi thao tác báo timeout.
+     */
+    private void onMatKetNoi() {
+        SwingUtilities.invokeLater(() -> {
+            JOptionPane.showMessageDialog(this,
+                    "Mất kết nối tới server (server dừng, mạng lỗi hoặc tài khoản bị khóa).\nVui lòng đăng nhập lại.",
+                    "Mất kết nối", JOptionPane.WARNING_MESSAGE);
+            dispose();
+            if (onLogout != null) {
+                onLogout.run();
+            }
+        });
     }
 
     private void taiDanhSach() {
