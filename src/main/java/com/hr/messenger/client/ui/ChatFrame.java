@@ -49,6 +49,11 @@ public class ChatFrame extends javax.swing.JFrame {
     private void onIncomingMessage(ChatMessage msg) {
         SwingUtilities.invokeLater(() -> {
             String currentPeer = txtNguoiNhan.getText().trim();
+            if (currentPeer.isEmpty() && !msg.from().equalsIgnoreCase(session.getUsername())) {
+                // Chưa mở cuộc trò chuyện nào (vừa đăng nhập lại): tự mở cuộc của người gửi để tin gửi bù hiện ngay.
+                txtNguoiNhan.setText(msg.from());
+                currentPeer = msg.from();
+            }
             if (currentPeer.equalsIgnoreCase(msg.from()) || currentPeer.equalsIgnoreCase(msg.to())) {
                 appendDong(msg);
             } else if (!msg.from().equalsIgnoreCase(session.getUsername())) {

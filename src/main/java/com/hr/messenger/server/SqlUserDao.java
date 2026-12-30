@@ -13,11 +13,6 @@ import java.util.List;
 /**
  * DAO người dùng dùng JDBC với SQL Server (bảng {@code users} trong schema.sql).
  * Mở một kết nối mới cho mỗi lần gọi; quy mô đồ án nhỏ nên không cần connection pool.
- *
- * <p>Giới hạn hiện tại: {@link UserAccount} chưa có getter cho thời điểm hết khóa tạm
- * (locked_until_millis), nên {@link #update} không ghi lại cột này và bản ghi đọc lên
- * (findByUsername/findAll) luôn coi như không bị khóa tạm. Cột vẫn có sẵn trong bảng để
- * dùng khi nối DAO này với AuthService/ChatServer (xem task HR-10 trong PROGRESS.md).
  */
 public class SqlUserDao implements UserDao {
 
@@ -68,7 +63,7 @@ public class SqlUserDao implements UserDao {
             ps.setString(4, user.getPublicKey());
             ps.setBoolean(5, user.isLocked());
             ps.setInt(6, user.getFailedAttempts());
-            ps.setLong(7, 0L);
+            ps.setLong(7, user.getLockedUntilMillis());
             ps.executeUpdate();
             return true;
         } catch (SQLException e) {
@@ -81,7 +76,7 @@ public class SqlUserDao implements UserDao {
 
     @Override
     public UserAccount findByUsername(String username) {
-        String sql = "SELECT username, password_hash, role, public_key, locked, failed_attempts "
+        String sql = "SELECT username, password_hash, role, public_key, locked, failed_attempts, locked_until_millis "
                 + "FROM users WHERE username = ?";
         try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setString(1, username);
@@ -95,7 +90,7 @@ public class SqlUserDao implements UserDao {
 
     @Override
     public List<UserAccount> findAll() {
-        String sql = "SELECT username, password_hash, role, public_key, locked, failed_attempts FROM users";
+        String sql = "SELECT username, password_hash, role, public_key, locked, failed_attempts, locked_until_millis FROM users";
         List<UserAccount> result = new ArrayList<>();
         try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
@@ -120,12 +115,15 @@ public class SqlUserDao implements UserDao {
 
     @Override
     public void update(UserAccount user) {
-        String sql = "UPDATE users SET role = ?, locked = ?, failed_attempts = ? WHERE username = ?";
+        String sql = "UPDATE users SET role = ?, public_key = ?, locked = ?, failed_attempts = ?, locked_until_millis = ? "
+                + "WHERE username = ?";
         try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setString(1, user.getRole().name());
-            ps.setBoolean(2, user.isLocked());
-            ps.setInt(3, user.getFailedAttempts());
-            ps.setString(4, user.getUsername());
+            ps.setString(2, user.getPublicKey());
+            ps.setBoolean(3, user.isLocked());
+            ps.setInt(4, user.getFailedAttempts());
+            ps.setLong(5, user.getLockedUntilMillis());
+            ps.setString(6, user.getUsername());
             ps.executeUpdate();
         } catch (SQLException e) {
             throw new RuntimeException("Không cập nhật được user trong CSDL", e);
@@ -136,10 +134,7 @@ public class SqlUserDao implements UserDao {
         UserAccount user = new UserAccount(rs.getString("username"), rs.getString("password_hash"),
                 Role.valueOf(rs.getString("role")), rs.getString("public_key"));
         user.setLocked(rs.getBoolean("locked"));
-        int failedAttempts = rs.getInt("failed_attempts");
-        for (int i = 0; i < failedAttempts; i++) {
-            user.incrementFailedAttempts();
-        }
+        user.restoreLockState(rs.getInt("failed_attempts"), rs.getLong("locked_until_millis"));
         return user;
     }
 

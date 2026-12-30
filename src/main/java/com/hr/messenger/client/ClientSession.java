@@ -36,6 +36,13 @@ public class ClientSession {
     private volatile KeyPair keyPair;
     private volatile Consumer<ChatMessage> incomingMessageListener;
 
+    /**
+     * Tin server đẩy tới trước khi phiên sẵn sàng nhận (chưa đăng nhập xong hoặc giao diện chưa đăng ký
+     * listener) — điển hình là tin gửi bù ngay sau LOGIN. Giữ lại ở đây rồi phát lại thay vì bỏ rơi.
+     */
+    private final Object deliveryLock = new Object();
+    private final List<Packet> pendingIncoming = new ArrayList<>();
+
     public ClientSession(ChatClient chatClient, KeyStoreManager keyStoreManager) {
         this.chatClient = chatClient;
         this.keyStoreManager = keyStoreManager;
@@ -54,10 +61,14 @@ public class ClientSession {
         return role;
     }
 
-    /** Đăng ký tài khoản mới: sinh cặp khóa RSA, lưu khóa riêng (khóa bằng mật khẩu) rồi gửi khóa công khai lên server. */
+    /**
+     * Đăng ký tài khoản mới: sinh cặp khóa RSA trong bộ nhớ, gửi khóa công khai lên server, và CHỈ khi server
+     * chấp nhận mới lưu khóa riêng (khóa bằng mật khẩu) xuống máy. Nếu server từ chối (ví dụ tên đã tồn tại)
+     * thì không đụng tới file khóa riêng đang có trên máy.
+     */
     public void register(String user, char[] password)
             throws IOException, InterruptedException, TimeoutException {
-        KeyPair kp = keyStoreManager.generateAndSave(user, password);
+        KeyPair kp = CryptoUtil.newRsaKeyPair();
         Packet p = new Packet(PacketType.REGISTER);
         p.from = user;
         p.body = new String(password);
@@ -66,6 +77,7 @@ public class ClientSession {
         if (reply.type != PacketType.OK) {
             throw new IOException(reply.text != null ? reply.text : "Đăng ký thất bại");
         }
+        keyStoreManager.save(user, kp.getPrivate(), password);
     }
 
     /** Đăng nhập: gửi LOGIN, nếu thành công mở khóa riêng đã lưu trên máy bằng mật khẩu vừa nhập. */
@@ -78,10 +90,56 @@ public class ClientSession {
         if (reply.type != PacketType.OK) {
             throw new IOException(reply.text != null ? reply.text : "Đăng nhập thất bại");
         }
-        this.keyPair = keyStoreManager.load(user, password);
+        try {
+            this.keyPair = prepareKeyPair(user, password, reply.extra.get("publicKey"));
+        } catch (IOException | CryptoException | InterruptedException | TimeoutException | RuntimeException e) {
+            // Server đã coi mình online: báo đăng xuất để không kẹt phiên "ma" không dùng được.
+            try {
+                chatClient.sendAndWait(new Packet(PacketType.LOGOUT), DEFAULT_TIMEOUT_MS);
+            } catch (IOException | InterruptedException | TimeoutException ignored) {
+                // đang dọn dẹp sau lỗi, giữ nguyên lỗi gốc
+            }
+            throw e;
+        }
         this.role = Role.valueOf(reply.extra.get("role"));
         this.username = user;
         publicKeyCache.put(user, keyPair.getPublic());
+        flushPendingIncoming();
+    }
+
+    /**
+     * Lấy cặp khóa của {@code user} sau khi server chấp nhận đăng nhập. Tài khoản tạo sẵn (admin) chưa có khóa
+     * công khai trên server: sinh (hoặc dùng lại file khóa trên máy) rồi gửi lên bằng SET_PUBLIC_KEY.
+     * Ngược lại phải có file khóa riêng khớp với khóa công khai server đang giữ.
+     */
+    private KeyPair prepareKeyPair(String user, char[] password, String serverPublicKey)
+            throws IOException, InterruptedException, TimeoutException, CryptoException {
+        boolean serverHasKey = serverPublicKey != null && !serverPublicKey.isEmpty();
+        if (!serverHasKey) {
+            KeyPair kp;
+            if (keyStoreManager.exists(user)) {
+                kp = keyStoreManager.load(user, password);
+            } else {
+                kp = keyStoreManager.generateAndSave(user, password);
+            }
+            Packet set = new Packet(PacketType.SET_PUBLIC_KEY);
+            set.extra.put("publicKey", CryptoUtil.encodePublicKey(kp.getPublic()));
+            Packet r = chatClient.sendAndWait(set, DEFAULT_TIMEOUT_MS);
+            if (r.type != PacketType.OK) {
+                throw new IOException(r.text != null ? r.text : "Không đăng ký được khóa công khai");
+            }
+            return kp;
+        }
+        if (!keyStoreManager.exists(user)) {
+            throw new IOException("Máy này chưa có khóa riêng của " + user
+                    + " (tài khoản được đăng ký trên máy khác) nên không giải mã được tin nhắn.");
+        }
+        KeyPair kp = keyStoreManager.load(user, password);
+        if (!CryptoUtil.encodePublicKey(kp.getPublic()).equals(serverPublicKey)) {
+            throw new IOException("Khóa riêng trên máy không khớp khóa công khai của " + user
+                    + " trên server (có thể đã bị ghi đè).");
+        }
+        return kp;
     }
 
     /** Đăng xuất, xóa trạng thái phiên (không xóa file khóa riêng đã lưu trên máy). */
@@ -90,10 +148,13 @@ public class ClientSession {
             return;
         }
         chatClient.sendAndWait(new Packet(PacketType.LOGOUT), DEFAULT_TIMEOUT_MS);
-        username = null;
-        role = null;
-        keyPair = null;
-        publicKeyCache.clear();
+        synchronized (deliveryLock) {
+            username = null;
+            role = null;
+            keyPair = null;
+            publicKeyCache.clear();
+            pendingIncoming.clear();
+        }
     }
 
     /** Mã hóa và gửi một tin tới {@code to}; tự hỏi server lấy khóa công khai người nhận nếu chưa có trong cache. */
@@ -185,17 +246,43 @@ public class ClientSession {
     /** Đăng ký nơi nhận tin mới server đẩy tới (đã giải mã sẵn) khi mình đang online. */
     public void onIncomingMessage(Consumer<ChatMessage> listener) {
         this.incomingMessageListener = listener;
+        flushPendingIncoming();
     }
 
     private void onIncomingMessagePush(Packet p) {
+        synchronized (deliveryLock) {
+            pendingIncoming.add(p); // luôn xếp hàng rồi mới phát, để giữ đúng thứ tự với tin đang chờ
+            deliverPendingLocked();
+        }
+    }
+
+    /**
+     * Phát lại các tin đã giữ khi cả hai điều kiện (đã đăng nhập, đã có listener) đều thỏa. Chạy trên luồng riêng
+     * vì giải mã có thể phải hỏi server lấy khóa công khai — không được chặn luồng giao diện đang gọi vào đây.
+     */
+    private void flushPendingIncoming() {
+        Thread t = new Thread(() -> {
+            synchronized (deliveryLock) {
+                deliverPendingLocked();
+            }
+        }, "client-session-flush-incoming");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Gọi khi đã giữ {@link #deliveryLock}: nếu phiên sẵn sàng thì giải mã và đưa từng tin lên listener theo thứ tự. */
+    private void deliverPendingLocked() {
         Consumer<ChatMessage> listener = incomingMessageListener;
-        if (listener == null) {
+        if (listener == null || !isLoggedIn()) {
             return;
         }
-        try {
-            listener.accept(decrypt(p));
-        } catch (CryptoException e) {
-            // tin không giải mã được (sai chữ ký / dữ liệu hỏng): bỏ qua, không đưa lên giao diện
+        while (!pendingIncoming.isEmpty()) {
+            Packet p = pendingIncoming.remove(0);
+            try {
+                listener.accept(decrypt(p));
+            } catch (CryptoException e) {
+                // tin không giải mã được (sai chữ ký / dữ liệu hỏng): bỏ qua, không đưa lên giao diện
+            }
         }
     }
 

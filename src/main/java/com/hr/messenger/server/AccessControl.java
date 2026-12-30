@@ -9,7 +9,7 @@ import java.util.Set;
 public final class AccessControl {
     private static final Set<PacketType> ANONYMOUS = EnumSet.of(PacketType.REGISTER, PacketType.LOGIN);
     private static final Set<PacketType> STAFF = EnumSet.of(
-            PacketType.LOGOUT, PacketType.GET_PUBLIC_KEY, PacketType.SEND_MESSAGE,
+            PacketType.LOGOUT, PacketType.GET_PUBLIC_KEY, PacketType.SET_PUBLIC_KEY, PacketType.SEND_MESSAGE,
             PacketType.GET_HISTORY, PacketType.USER_LIST, PacketType.ONLINE_LIST,
             PacketType.USER_STATUS);
     private static final Set<PacketType> ADMIN_ONLY = EnumSet.of(

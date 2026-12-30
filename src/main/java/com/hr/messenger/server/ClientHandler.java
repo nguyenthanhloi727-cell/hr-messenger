@@ -82,6 +82,7 @@ public class ClientHandler implements Runnable {
             case LOGIN -> onLogin(p);
             case LOGOUT -> onLogout(p);
             case GET_PUBLIC_KEY -> onGetPublicKey(p);
+            case SET_PUBLIC_KEY -> onSetPublicKey(p);
             case SEND_MESSAGE -> onSendMessage(p);
             case GET_HISTORY -> onGetHistory(p);
             case USER_LIST -> onUserList(p);
@@ -148,10 +149,19 @@ public class ClientHandler implements Runnable {
         }
     }
 
+    private void onSetPublicKey(Packet p) {
+        try {
+            server.auth().setPublicKeyIfMissing(user, p.extra.get("publicKey"));
+            reply(p, Packet.ok("Đã lưu khóa công khai"));
+        } catch (AuthService.AuthException e) {
+            reply(p, Packet.error(e.getMessage()));
+        }
+    }
+
     private void onGetPublicKey(Packet p) {
         UserAccount target = p.to == null ? null : server.users().findByUsername(p.to);
-        if (target == null) {
-            reply(p, Packet.error("Không có người dùng " + p.to));
+        if (target == null || target.hasNoPublicKey()) {
+            reply(p, Packet.error("Không có người dùng " + p.to + " hoặc người đó chưa có khóa công khai"));
             return;
         }
         Packet r = new Packet(PacketType.PUBLIC_KEY);

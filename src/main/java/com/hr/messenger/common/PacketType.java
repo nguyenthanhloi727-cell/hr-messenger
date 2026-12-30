@@ -9,6 +9,7 @@ public enum PacketType {
     // --- khóa ---
     GET_PUBLIC_KEY,     // client -> server: to = tên người cần lấy khóa
     PUBLIC_KEY,         // server -> client: to, extra["publicKey"]
+    SET_PUBLIC_KEY,     // client -> server: extra["publicKey"], chỉ khi tài khoản chưa có khóa (admin tạo sẵn)
     // --- nhắn tin ---
     SEND_MESSAGE,       // client -> server: to, body (đã mã hóa), keyForSender, keyForRecipient
     INCOMING_MESSAGE,   // server -> client: tin mới đẩy tới người nhận đang online

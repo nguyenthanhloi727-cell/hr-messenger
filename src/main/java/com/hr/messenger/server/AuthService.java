@@ -45,11 +45,11 @@ public class AuthService {
         if (users.findByUsername(username) != null) {
             return;
         }
-        // Khóa công khai thật sự sẽ do client của admin cung cấp khi đăng nhập lần đầu;
-        // sinh tạm một cặp RSA ở đây chỉ để thỏa ràng buộc UserAccount cần publicKey.
-        String publicKeyBase64 = CryptoUtil.encodePublicKey(CryptoUtil.newRsaKeyPair().getPublic());
+        // Chưa có khóa công khai: client của admin tự sinh cặp khóa ở lần đăng nhập đầu rồi gửi lên
+        // bằng SET_PUBLIC_KEY (xem setPublicKeyIfMissing). Không sinh khóa tạm ở server vì khóa riêng
+        // tương ứng sẽ không tồn tại trên máy admin -> không giải mã được tin nhắn.
         UserAccount admin = new UserAccount(username, CryptoUtil.hashPassword(password.toCharArray()),
-                Role.HR_ADMIN, publicKeyBase64);
+                Role.HR_ADMIN, "");
         users.insert(admin);
     }
 
@@ -71,11 +71,35 @@ public class AuthService {
         return acc;
     }
 
+    /**
+     * Cho tài khoản tạo sẵn (chưa có khóa công khai) đăng ký khóa của mình một lần duy nhất.
+     * Đã có khóa rồi thì từ chối, không cho ghi đè (tránh thay khóa để nghe lén).
+     */
+    public void setPublicKeyIfMissing(UserAccount acc, String publicKeyBase64) throws AuthException {
+        if (publicKeyBase64 == null || publicKeyBase64.isEmpty()) {
+            throw new AuthException("Thiếu khóa công khai");
+        }
+        synchronized (acc) {
+            if (!acc.hasNoPublicKey()) {
+                throw new AuthException("Tài khoản đã có khóa công khai");
+            }
+            acc.setPublicKey(publicKeyBase64);
+            users.update(acc);
+        }
+    }
+
     public UserAccount login(String username, char[] password) throws AuthException {
         UserAccount acc = username == null ? null : users.findByUsername(username);
         long now = System.currentTimeMillis();
-        if (acc != null && acc.isAutoLocked(now)) {
-            throw new AuthException("Tài khoản tạm khóa do sai mật khẩu nhiều lần, thử lại sau");
+        if (acc != null) {
+            boolean hadLock = acc.getLockedUntilMillis() != 0;
+            boolean autoLocked = acc.isAutoLocked(now);
+            if (hadLock && !autoLocked) {
+                users.update(acc); // hết hạn khóa tạm: isAutoLocked đã đặt lại bộ đếm, lưu lại
+            }
+            if (autoLocked) {
+                throw new AuthException("Tài khoản tạm khóa do sai mật khẩu nhiều lần, thử lại sau");
+            }
         }
         // Cùng một thông báo cho "không có user" và "sai mật khẩu" để không lộ tài khoản nào tồn tại.
         if (acc == null || !CryptoUtil.verifyPassword(password, acc.getPasswordHash())) {
@@ -84,13 +108,19 @@ public class AuthService {
                 if (acc.getFailedAttempts() >= MAX_FAILED_ATTEMPTS) {
                     acc.lockFor(LOCK_DURATION_MILLIS, now);
                 }
+                // Với DAO dùng CSDL, findByUsername trả bản sao mới mỗi lần: phải ghi lại thì
+                // số lần sai / thời hạn khóa mới được nhớ cho lần đăng nhập kế tiếp.
+                users.update(acc);
             }
             throw new AuthException("Sai tên đăng nhập hoặc mật khẩu");
         }
         if (acc.isLocked()) {
             throw new AuthException("Tài khoản đã bị khóa");
         }
-        acc.resetFailedAttempts();
+        if (acc.getFailedAttempts() != 0 || acc.getLockedUntilMillis() != 0) {
+            acc.resetFailedAttempts();
+            users.update(acc);
+        }
         return acc;
     }
 }

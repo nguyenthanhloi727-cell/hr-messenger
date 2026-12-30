@@ -10,7 +10,7 @@ public class UserAccount {
     private final String username;
     private final String passwordHash;
     private Role role;
-    private final String publicKey;   // Base64 X.509, khóa công khai RSA
+    private String publicKey;         // Base64 X.509, khóa công khai RSA; rỗng = chưa có (admin tạo sẵn)
     private boolean locked;           // khóa thủ công bởi admin (ADMIN_LOCK_USER)
     private int failedAttempts;       // số lần sai mật khẩu liên tiếp
     private long lockedUntilMillis;   // 0 = không bị tạm khóa do sai mật khẩu
@@ -27,10 +27,22 @@ public class UserAccount {
     public Role getRole() { return role; }
     public void setRole(Role role) { this.role = role; }
     public String getPublicKey() { return publicKey; }
+    public void setPublicKey(String publicKey) { this.publicKey = publicKey; }
+
+    /** true nếu tài khoản chưa có khóa công khai thật (admin tạo sẵn lúc khởi động, chưa đăng nhập lần nào). */
+    public boolean hasNoPublicKey() { return publicKey == null || publicKey.isEmpty(); }
     public boolean isLocked() { return locked; }
     public void setLocked(boolean locked) { this.locked = locked; }
 
     public int getFailedAttempts() { return failedAttempts; }
+
+    public long getLockedUntilMillis() { return lockedUntilMillis; }
+
+    /** Khôi phục trạng thái chống dò mật khẩu đã lưu trong CSDL (DAO gọi khi đọc bản ghi lên). */
+    public void restoreLockState(int failedAttempts, long lockedUntilMillis) {
+        this.failedAttempts = failedAttempts;
+        this.lockedUntilMillis = lockedUntilMillis;
+    }
 
     public void incrementFailedAttempts() { failedAttempts++; }
 

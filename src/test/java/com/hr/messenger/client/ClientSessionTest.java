@@ -32,7 +32,12 @@ import javax.net.ssl.SSLServerSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -48,6 +53,7 @@ class ClientSessionTest {
     private volatile boolean serverRunning;
 
     private final Map<String, String> publicKeysByUser = new HashMap<>();
+    private final Map<String, List<Packet>> backlogByUser = new HashMap<>();
     private final List<Packet> savedMessages = Collections.synchronizedList(new ArrayList<>());
 
     @BeforeEach
@@ -147,6 +153,82 @@ class ClientSessionTest {
         }
     }
 
+    @Test
+    void dangKyTrungTenKhongGhiDeKhoaRiengTrenMay(@TempDir Path tempDir) throws Exception {
+        char[] pass = "mat-khau-that".toCharArray();
+        try (ChatClient c1 = new ChatClient("127.0.0.1", serverSocket.getLocalPort());
+                ChatClient c2 = new ChatClient("127.0.0.1", serverSocket.getLocalPort())) {
+            c1.connect();
+            c2.connect();
+            KeyStoreManager keys = new KeyStoreManager(tempDir.resolve("keys"));
+            new ClientSession(c1, keys).register("dave", pass);
+            KeyPair truoc = keys.load("dave", pass);
+
+            // Người khác (cùng máy) đăng ký trùng tên với mật khẩu khác -> server từ chối.
+            ClientSession ke = new ClientSession(c2, keys);
+            assertThrows(IOException.class, () -> ke.register("dave", "mat-khau-khac".toCharArray()));
+
+            KeyPair sau = keys.load("dave", pass); // vẫn mở được bằng mật khẩu cũ
+            assertEquals(truoc.getPublic(), sau.getPublic());
+        }
+    }
+
+    @Test
+    void tinGuiBuNhanDuocDuLaListenerDangKySauKhiLogin(@TempDir Path tempDir) throws Exception {
+        char[] alicePass = "mat-khau-alice".toCharArray();
+        char[] bobPass = "mat-khau-bob".toCharArray();
+        try (ChatClient aliceClient = new ChatClient("127.0.0.1", serverSocket.getLocalPort());
+                ChatClient bobClient = new ChatClient("127.0.0.1", serverSocket.getLocalPort())) {
+            aliceClient.connect();
+            bobClient.connect();
+            KeyStoreManager aliceKeys = new KeyStoreManager(tempDir.resolve("alice-keys"));
+            KeyStoreManager bobKeys = new KeyStoreManager(tempDir.resolve("bob-keys"));
+            ClientSession alice = new ClientSession(aliceClient, aliceKeys);
+            ClientSession bob = new ClientSession(bobClient, bobKeys);
+            alice.register("alice", alicePass);
+            bob.register("bob", bobPass);
+
+            // Server giữ sẵn một tin alice -> bob (bob đang offline) để đẩy ngay sau LOGIN của bob.
+            KeyPair aliceKp = aliceKeys.load("alice", alicePass);
+            KeyPair bobKp = bobKeys.load("bob", bobPass);
+            Packet backlog = new Packet(PacketType.INCOMING_MESSAGE);
+            backlog.from = "alice";
+            backlog.to = "bob";
+            MessageCrypto.encryptInto(backlog, "tin gui bu", aliceKp.getPublic(), bobKp.getPublic(), aliceKp.getPrivate());
+            backlog.timestamp = System.currentTimeMillis();
+            backlogByUser.put("bob", new ArrayList<>(List.of(backlog)));
+
+            bob.login("bob", bobPass);
+            Thread.sleep(300); // tin gửi bù đã tới client trước khi giao diện kịp đăng ký listener
+
+            BlockingQueue<ClientSession.ChatMessage> got = new LinkedBlockingQueue<>();
+            bob.onIncomingMessage(got::add);
+
+            ClientSession.ChatMessage m = got.poll(5, TimeUnit.SECONDS);
+            assertNotNull(m, "tin gửi bù phải được phát lại khi listener đăng ký");
+            assertEquals("alice", m.from());
+            assertEquals("tin gui bu", m.text());
+        }
+    }
+
+    @Test
+    void adminTaoSanLanDauDangNhapThiTuSinhVaGuiKhoaCongKhai(@TempDir Path tempDir) throws Exception {
+        char[] pass = "mat-khau-admin".toCharArray();
+        try (ChatClient c = new ChatClient("127.0.0.1", serverSocket.getLocalPort())) {
+            c.connect();
+            KeyStoreManager keys = new KeyStoreManager(tempDir.resolve("admin-keys"));
+            ClientSession admin = new ClientSession(c, keys);
+
+            admin.login("admin", pass); // server chưa có khóa của admin, máy chưa có file khóa
+
+            assertTrue(admin.isLoggedIn());
+            assertTrue(keys.exists("admin"));
+            assertEquals(com.hr.messenger.common.Role.HR_ADMIN, admin.getRole());
+            assertEquals(com.hr.messenger.crypto.CryptoUtil.encodePublicKey(keys.load("admin", pass).getPublic()),
+                    publicKeysByUser.get("admin"));
+        }
+    }
+
     private void taoKeystoreTuKy(Path keystorePath, char[] password) throws Exception {
         ProcessBuilder pb = new ProcessBuilder(
                 "keytool", "-genkeypair",
@@ -176,6 +258,7 @@ class ClientSessionTest {
     /** Mô phỏng tối giản ClientHandler: đủ REGISTER/LOGIN/GET_PUBLIC_KEY/SEND_MESSAGE để test ClientSession. */
     private void phucVuMotClient(Socket s) {
         String loggedInUser = null;
+        List<Packet> backlogs = null;
         try (s) {
             ObjectOutputStream out = new ObjectOutputStream(s.getOutputStream());
             out.flush();
@@ -185,14 +268,26 @@ class ClientSessionTest {
                 Packet reply;
                 switch (p.type) {
                     case REGISTER -> {
-                        publicKeysByUser.put(p.from, p.extra.get("publicKey"));
-                        reply = Packet.ok("Đăng ký thành công");
+                        synchronized (publicKeysByUser) {
+                            if (publicKeysByUser.containsKey(p.from)) {
+                                reply = Packet.error("Tên đăng nhập đã tồn tại");
+                            } else {
+                                publicKeysByUser.put(p.from, p.extra.get("publicKey"));
+                                reply = Packet.ok("Đăng ký thành công");
+                            }
+                        }
                     }
                     case LOGIN -> {
                         loggedInUser = p.from;
                         reply = Packet.ok("Đăng nhập thành công");
-                        reply.extra.put("role", "HR_STAFF");
-                        reply.extra.put("publicKey", publicKeysByUser.get(p.from));
+                        reply.extra.put("role", "admin".equals(p.from) ? "HR_ADMIN" : "HR_STAFF");
+                        String key = publicKeysByUser.get(p.from);
+                        reply.extra.put("publicKey", key == null ? "" : key);
+                        backlogs = backlogByUser.remove(p.from); // gửi bù ngay sau trả lời LOGIN, như ClientHandler
+                    }
+                    case SET_PUBLIC_KEY -> {
+                        publicKeysByUser.put(loggedInUser, p.extra.get("publicKey"));
+                        reply = Packet.ok("Đã lưu khóa công khai");
                     }
                     case GET_PUBLIC_KEY -> {
                         reply = new Packet(PacketType.PUBLIC_KEY);
@@ -218,6 +313,14 @@ class ClientSessionTest {
                     out.writeObject(reply);
                     out.flush();
                     out.reset();
+                    if (backlogs != null) {
+                        for (Packet b : backlogs) {
+                            out.writeObject(b);
+                            out.flush();
+                            out.reset();
+                        }
+                        backlogs = null;
+                    }
                 }
             }
         } catch (IOException | ClassNotFoundException e) {
