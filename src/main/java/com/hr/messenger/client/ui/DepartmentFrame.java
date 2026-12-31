@@ -21,8 +21,8 @@ import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 
 /**
- * Màn hình phòng ban (JFrame Form của NetBeans): một người nhắn, cả phòng thấy. Trưởng phòng và sếp có thêm
- * hàng thêm/xóa nhân viên; riêng sếp có hàng tạo phòng và đổi trưởng phòng.
+ * Màn hình phòng ban (JFrame Form của NetBeans): một người nhắn, cả phòng thấy. Trưởng phòng, sếp và admin có
+ * thêm hàng thêm/xóa nhân viên; sếp và admin có hàng tạo phòng và đổi trưởng phòng. Admin không có hàng nhắn tin.
  *
  * <p>Phần {@code initComponents} theo khuôn NetBeans GUI builder. Quyền do server kiểm, màn hình này chỉ ẩn
  * nút cho tiện. Mọi thao tác mạng chạy trong {@link SwingWorker}.</p>
@@ -149,6 +149,10 @@ public class DepartmentFrame extends javax.swing.JFrame {
 
     /** Ẩn/hiện các hàng quản lí theo quyền ở phòng đang mở. */
     private void hienTheoPhong() {
+        boolean laAdmin = session.getRole() == Role.HR_ADMIN;
+        jLabel2.setVisible(!laAdmin);
+        txtNoiDung.setVisible(!laAdmin);
+        btnGui.setVisible(!laAdmin);
         boolean thanhVien = phongDangMo != null && phongDangMo.member();
         txtNoiDung.setEnabled(thanhVien);
         btnGui.setEnabled(thanhVien);
@@ -159,19 +163,21 @@ public class DepartmentFrame extends javax.swing.JFrame {
         btnThem.setVisible(quanLi);
         btnXoa.setVisible(quanLi);
 
-        boolean laSep = session.getRole() == Role.HR_BOSS;
-        lblTenPhong.setVisible(laSep);
-        txtTenPhong.setVisible(laSep);
-        lblTruongPhong.setVisible(laSep);
-        txtTruongPhong.setVisible(laSep);
-        btnTaoPhong.setVisible(laSep);
-        btnDoiTruong.setVisible(laSep);
+        boolean toanQuyen = laAdmin || session.getRole() == Role.HR_BOSS;
+        lblTenPhong.setVisible(toanQuyen);
+        txtTenPhong.setVisible(toanQuyen);
+        lblTruongPhong.setVisible(toanQuyen);
+        txtTruongPhong.setVisible(toanQuyen);
+        btnTaoPhong.setVisible(toanQuyen);
+        btnDoiTruong.setVisible(toanQuyen);
         btnDoiTruong.setEnabled(quanLi);
     }
 
     private void veTin() {
         if (phongDangMo != null && !phongDangMo.member()) {
-            txtTinNhan.setText("Bạn quản lí phòng này nhưng không phải thành viên, nên không xem được tin nhắn.");
+            txtTinNhan.setText(session.getRole() == Role.HR_ADMIN
+                    ? "Tài khoản quản trị quản lí phòng ban, không nhắn và không xem được tin nhắn."
+                    : "Bạn quản lí phòng này nhưng không phải thành viên, nên không xem được tin nhắn.");
             return;
         }
         StringBuilder sb = new StringBuilder();

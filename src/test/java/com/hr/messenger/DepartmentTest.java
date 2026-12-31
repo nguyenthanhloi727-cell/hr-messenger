@@ -79,10 +79,13 @@ class DepartmentTest extends EndToEndSupport {
         sep.sendDepartmentMessage(phong.id(), "tin khi vắng");
         assertNhan(deptInbox(signIn("quanly2", DEMO_PASS)), "sep", "tin khi vắng");
 
-        // Nhân viên và admin không thấy, không đọc, không nhắn được phòng này.
-        for (ClientSession ngoai : List.of(signUp("nhanvien", "nhanvien-pass"), signIn("admin", ADMIN_PASS))) {
-            assertTrue(ngoai.listDepartments().isEmpty());
-            assertThrows(IOException.class, () -> ngoai.departmentMembers(phong.id()));
+        // Nhân viên không thấy phòng này; admin thấy để quản lí. Cả hai không đọc, không nhắn được.
+        ClientSession nhanVien = signUp("nhanvien", "nhanvien-pass");
+        assertTrue(nhanVien.listDepartments().isEmpty());
+        assertThrows(IOException.class, () -> nhanVien.departmentMembers(phong.id()));
+        ClientSession admin = signIn("admin", ADMIN_PASS);
+        assertEquals(3, admin.departmentMembers(phong.id()).size());
+        for (ClientSession ngoai : List.of(nhanVien, admin)) {
             assertThrows(IOException.class, () -> ngoai.getDepartmentHistory(phong.id()));
             assertThrows(IOException.class, () -> ngoai.sendDepartmentMessage(phong.id(), "x"));
         }
@@ -155,18 +158,47 @@ class DepartmentTest extends EndToEndSupport {
     }
 
     @Test
-    void quyenCuaSepCaoNhat() throws Exception {
+    void adminToanQuyenNhungKhongNhanTin() throws Exception {
+        auth.seedBossAndManagers("sep", BOSS_PASS, DEMO_PASS);
+        ClientSession admin = signIn("admin", ADMIN_PASS);
+        ClientSession sep = signIn("sep", BOSS_PASS);
+        ClientSession an = signUp("an.nv", "an-pass-1");
+        signUp("binh", "binh-pass-1");
+
+        // Quản lí phòng ban và vai trò quản lí như sếp.
+        long kho = admin.createDepartment("Kho", "an.nv");
+        assertEquals(Role.HR_MANAGER, users.findByUsername("an.nv").getRole());
+        admin.addDepartmentMember(kho, "binh");
+        admin.setDepartmentHead(kho, "binh");
+        admin.removeDepartmentMember(kho, "an.nv");
+        admin.setUserRole("an.nv", Role.HR_MANAGER);
+        admin.setUserRole("an.nv", Role.HR_STAFF);
+        assertEquals(2, admin.listDepartments().size());
+        assertTrue(admin.listDepartments().stream().noneMatch(ClientSession.DepartmentInfo::member));
+
+        // Không gửi, không nhận tin.
+        assertThrows(IOException.class, () -> admin.sendMessage("an.nv", "x"));
+        assertThrows(IOException.class, () -> admin.sendDepartmentMessage(kho, "x"));
+        assertThrows(IOException.class, () -> an.sendMessage("admin", "x"));
+        assertTrue(an.getHistory("admin").isEmpty());
+
+        // Khóa được cả sếp, nhưng không ai đổi được vai trò sếp.
+        assertThrows(IOException.class, () -> admin.setUserRole("sep", Role.HR_STAFF));
+        assertThrows(IOException.class, () -> admin.setUserRole("binh", Role.HR_BOSS));
+        CountDownLatch biKick = new CountDownLatch(1);
+        sep.onDisconnected(biKick::countDown);
+        admin.setUserLocked("sep", true);
+        assertTrue(biKick.await(5, TimeUnit.SECONDS));
+        admin.setUserLocked("sep", false);
+        assertTrue(signIn("sep", BOSS_PASS).isLoggedIn());
+    }
+
+    @Test
+    void quyenCuaSep() throws Exception {
         auth.seedBossAndManagers("sep", BOSS_PASS, DEMO_PASS);
         ClientSession sep = signIn("sep", BOSS_PASS);
-        ClientSession admin = signIn("admin", ADMIN_PASS);
         ClientSession nv = signUp("nhanvien", "nhanvien-pass");
 
-        assertThrows(IOException.class, () -> admin.setUserLocked("sep", true));
-        assertThrows(IOException.class, () -> admin.setUserRole("sep", Role.HR_STAFF));
-        assertThrows(IOException.class, () -> admin.setUserRole("nhanvien", Role.HR_BOSS));
-        assertThrows(IOException.class, () -> admin.setUserRole("nhanvien", Role.HR_MANAGER));
-        assertThrows(IOException.class, () -> admin.setUserRole("quanly1", Role.HR_STAFF));
-        assertThrows(IOException.class, () -> admin.createDepartment("Lậu", "nhanvien"));
         assertThrows(IOException.class, () -> nv.createDepartment("Lậu", "nhanvien"));
         assertThrows(IOException.class, () -> sep.setUserRole("nhanvien", Role.HR_BOSS));
 

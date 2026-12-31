@@ -21,6 +21,10 @@ public final class AccessControl {
     private static final Set<PacketType> ADMIN_ONLY = EnumSet.of(
             PacketType.ADMIN_LOCK_USER, PacketType.ADMIN_SET_ROLE, PacketType.ADMIN_AUDIT_LOG);
 
+    /** Admin toàn quyền quản lí nhưng không nhắn tin. */
+    private static final Set<PacketType> MESSAGING = EnumSet.of(
+            PacketType.SEND_MESSAGE, PacketType.SEND_DEPT_MESSAGE);
+
     private AccessControl() {
     }
 
@@ -29,9 +33,11 @@ public final class AccessControl {
         if (role == null) {
             return ANONYMOUS.contains(type);
         }
+        if (role == Role.HR_ADMIN && MESSAGING.contains(type)) {
+            return false;
+        }
         return STAFF.contains(type) || switch (role) {
-            case HR_BOSS -> ADMIN_ONLY.contains(type) || MANAGER_ONLY.contains(type) || BOSS_ONLY.contains(type);
-            case HR_ADMIN -> ADMIN_ONLY.contains(type);
+            case HR_BOSS, HR_ADMIN -> ADMIN_ONLY.contains(type) || MANAGER_ONLY.contains(type) || BOSS_ONLY.contains(type);
             case HR_MANAGER -> MANAGER_ONLY.contains(type);
             case HR_STAFF -> false;
         };

@@ -129,10 +129,9 @@ class EndToEndTest extends EndToEndSupport {
         assertEquals(Role.HR_ADMIN, admin.getRole());
         ClientSession bob = signUp("bob2", "bob2-pass-1");
 
-        // staff nhắn cho admin được (admin đã có khóa công khai thật)
-        bob.sendMessage("admin", "chao sep");
-        BlockingQueue<ChatMessage> q = inbox(admin);
-        assertEquals("chao sep", q.poll(5, TimeUnit.SECONDS).text());
+        // admin không nhắn tin: không gửi được và không ai gửi tới được
+        assertThrows(IOException.class, () -> bob.sendMessage("admin", "chao admin"));
+        assertThrows(IOException.class, () -> admin.sendMessage("bob2", "chao bob"));
 
         assertEquals(2, admin.listUsers().size());
         admin.setUserRole("bob2", Role.HR_ADMIN);

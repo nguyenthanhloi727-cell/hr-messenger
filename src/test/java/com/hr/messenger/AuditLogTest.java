@@ -76,9 +76,9 @@ class AuditLogTest extends EndToEndSupport {
         ClientSession nam = signUp("nam", "nam-mat-khau");
         ClientSession quanLi = signIn("quanly1", DEMO_PASS);
 
-        assertThrows(IOException.class, () -> admin.setUserLocked("sep", true));
+        assertThrows(IOException.class, () -> admin.setUserRole("sep", Role.HR_STAFF));
         assertThrows(IOException.class, () -> admin.setUserLocked("admin", true));
-        assertThrows(IOException.class, () -> admin.setUserRole("nam", Role.HR_MANAGER));
+        assertThrows(IOException.class, () -> admin.setUserRole("nam", Role.HR_BOSS));
         assertThrows(IOException.class, () -> nam.setUserLocked("quanly1", true));
         assertTrue(admin.auditLog().isEmpty());
 

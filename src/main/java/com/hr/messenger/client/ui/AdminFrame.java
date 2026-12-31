@@ -29,22 +29,26 @@ public class AdminFrame extends javax.swing.JFrame {
 
     private final ClientSession session;
     private final Runnable onLogout;
+    private final Runnable onPhongBan;
 
     /**
      * @param session  phiên đã đăng nhập với vai trò {@code HR_ADMIN} hoặc {@code HR_BOSS}.
      * @param onLogout gọi lại (trên Event Dispatch Thread) sau khi đăng xuất xong; có thể
      *                 {@code null} nếu không cần mở lại màn hình đăng nhập.
+     * @param onPhongBan mở cửa sổ phòng ban khi bấm nút "Phòng ban".
      */
-    public AdminFrame(ClientSession session, Runnable onLogout) {
+    public AdminFrame(ClientSession session, Runnable onLogout, Runnable onPhongBan) {
         this.session = session;
         this.onLogout = onLogout;
+        this.onPhongBan = onPhongBan;
         initComponents();
         setTitle("Quản trị - " + session.getUsername());
         txtDanhSach.setTabSize(11); // đủ rộng để các cột thẳng hàng với tên/vai trò dài
-        // Vai trò sếp không gán được cho ai; quản lí thì chỉ sếp chỉ định (server cũng kiểm lại).
-        cboVaiTro.setModel(new javax.swing.DefaultComboBoxModel<>(session.getRole() == Role.HR_BOSS
-                ? new Role[] {Role.HR_STAFF, Role.HR_MANAGER, Role.HR_ADMIN}
-                : new Role[] {Role.HR_STAFF, Role.HR_ADMIN}));
+        // Vai trò sếp không gán được cho ai (server cũng kiểm lại).
+        cboVaiTro.setModel(new javax.swing.DefaultComboBoxModel<>(
+                new Role[] {Role.HR_STAFF, Role.HR_MANAGER, Role.HR_ADMIN}));
+        // Admin không có màn chat nên mở phòng ban từ đây; sếp đã có nút này ở màn chat.
+        btnPhongBan.setVisible(session.getRole() == Role.HR_ADMIN);
         setLocationRelativeTo(null);
         session.onDisconnected(this::onMatKetNoi);
         session.onUsersChanged(() -> SwingUtilities.invokeLater(this::taiNgam));
@@ -83,6 +87,7 @@ public class AdminFrame extends javax.swing.JFrame {
     private javax.swing.JButton btnApDungKhoa;
     private javax.swing.JButton btnDangXuat;
     private javax.swing.JButton btnDoiVaiTro;
+    private javax.swing.JButton btnPhongBan;
     private javax.swing.JButton btnTaiDanhSach;
     private javax.swing.JCheckBox chkKhoa;
     private javax.swing.JComboBox<Role> cboVaiTro;
@@ -112,6 +117,7 @@ public class AdminFrame extends javax.swing.JFrame {
         btnApDungKhoa = new javax.swing.JButton();
         cboVaiTro = new javax.swing.JComboBox<>();
         btnDoiVaiTro = new javax.swing.JButton();
+        btnPhongBan = new javax.swing.JButton();
         btnDangXuat = new javax.swing.JButton();
         jLabel2 = new javax.swing.JLabel();
         jScrollPane2 = new javax.swing.JScrollPane();
@@ -151,6 +157,13 @@ public class AdminFrame extends javax.swing.JFrame {
             }
         });
 
+        btnPhongBan.setText("Phòng ban");
+        btnPhongBan.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                btnPhongBanActionPerformed(evt);
+            }
+        });
+
         btnDangXuat.setText("Đăng xuất");
         btnDangXuat.addActionListener(new java.awt.event.ActionListener() {
             public void actionPerformed(java.awt.event.ActionEvent evt) {
@@ -178,6 +191,8 @@ public class AdminFrame extends javax.swing.JFrame {
                     .addComponent(jScrollPane1)
                     .addGroup(layout.createSequentialGroup()
                         .addComponent(btnTaiDanhSach)
+                        .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
+                        .addComponent(btnPhongBan)
                         .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
                         .addComponent(btnDangXuat))
                     .addGroup(layout.createSequentialGroup()
@@ -205,6 +220,7 @@ public class AdminFrame extends javax.swing.JFrame {
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
                 .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
                     .addComponent(btnTaiDanhSach)
+                    .addComponent(btnPhongBan)
                     .addComponent(btnDangXuat))
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.UNRELATED)
                 .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
@@ -233,6 +249,10 @@ public class AdminFrame extends javax.swing.JFrame {
     private void btnTaiDanhSachActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnTaiDanhSachActionPerformed
         taiDanhSach();
     }//GEN-LAST:event_btnTaiDanhSachActionPerformed
+
+    private void btnPhongBanActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnPhongBanActionPerformed
+        onPhongBan.run();
+    }//GEN-LAST:event_btnPhongBanActionPerformed
 
     private void btnApDungKhoaActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnApDungKhoaActionPerformed
         String tenNguoiDung = txtTenNguoiDung.getText().trim();

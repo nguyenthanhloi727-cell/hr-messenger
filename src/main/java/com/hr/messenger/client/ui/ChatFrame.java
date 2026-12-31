@@ -3,6 +3,7 @@ package com.hr.messenger.client.ui;
 import com.hr.messenger.client.ClientSession;
 import com.hr.messenger.client.ClientSession.ChatMessage;
 import com.hr.messenger.client.ClientSession.UserInfo;
+import com.hr.messenger.common.Role;
 
 import java.time.Instant;
 import java.time.ZoneId;
@@ -66,10 +67,10 @@ public class ChatFrame extends javax.swing.JFrame {
         new TaiNguoiDungWorker().execute();
     }
 
-    /** Đưa danh sách lên màn hình: người online trước, rồi theo tên; giữ nguyên người đang chọn. */
+    /** Đưa danh sách lên màn hình (trừ admin, vì admin không nhắn tin): online trước, rồi theo tên; giữ người đang chọn. */
     private void hienDanhSach(List<UserInfo> tatCa) {
         UserInfo[] nguoiKhac = tatCa.stream()
-                .filter(u -> !u.username().equalsIgnoreCase(session.getUsername()))
+                .filter(u -> !u.username().equalsIgnoreCase(session.getUsername()) && u.role() != Role.HR_ADMIN)
                 .sorted(Comparator.comparing(UserInfo::online).reversed()
                         .thenComparing(UserInfo::username, String.CASE_INSENSITIVE_ORDER))
                 .toArray(UserInfo[]::new);

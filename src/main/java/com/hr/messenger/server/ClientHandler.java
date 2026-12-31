@@ -94,7 +94,8 @@ public class ClientHandler implements Runnable {
             user = fresh;
         }
         if (!AccessControl.isAllowed(user == null ? null : user.getRole(), p.type)) {
-            reply(p, Packet.error("Bạn không có quyền thực hiện thao tác này"));
+            reply(p, Packet.error(user != null && user.getRole() == Role.HR_ADMIN
+                    ? "Tài khoản quản trị không nhắn tin được" : "Bạn không có quyền thực hiện thao tác này"));
             return;
         }
         switch (p.type) {
@@ -202,6 +203,10 @@ public class ClientHandler implements Runnable {
             reply(p, Packet.error("Người nhận không tồn tại hoặc đã bị khóa"));
             return;
         }
+        if (target.getRole() == Role.HR_ADMIN) {
+            reply(p, Packet.error("Tài khoản quản trị không nhận tin nhắn"));
+            return;
+        }
         if (p.body == null || p.body.isEmpty() || p.body.length() > MAX_BODY
                 || p.keyForSender == null || p.keyForRecipient == null) {
             reply(p, Packet.error("Tin nhắn không hợp lệ"));
@@ -265,7 +270,7 @@ public class ClientHandler implements Runnable {
             reply(p, Packet.error("Không thể tự khóa chính mình"));
             return;
         }
-        if (target.getRole() == Role.HR_BOSS) {
+        if (target.getRole() == Role.HR_BOSS && user.getRole() != Role.HR_ADMIN) {
             reply(p, Packet.error("Không thể khóa tài khoản sếp"));
             return;
         }

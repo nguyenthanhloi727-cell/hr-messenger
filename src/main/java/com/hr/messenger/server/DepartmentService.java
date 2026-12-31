@@ -45,11 +45,16 @@ public class DepartmentService {
 
     // ------------------------------------------------------------------ xem
 
-    /** Phòng người này được thấy: phòng mình thuộc về; riêng sếp thấy mọi phòng để quản lí. */
+    /** Sếp và admin quản lí toàn bộ phòng ban. */
+    private static boolean managesAll(UserAccount u) {
+        return u.getRole() == Role.HR_BOSS || u.getRole() == Role.HR_ADMIN;
+    }
+
+    /** Phòng người này được thấy: phòng mình thuộc về; riêng sếp và admin thấy mọi phòng để quản lí. */
     public synchronized List<Department> visibleTo(UserAccount actor) {
         List<Department> r = new ArrayList<>();
         for (Department d : dao.findAll()) {
-            if (actor.getRole() == Role.HR_BOSS || isMember(d, actor)) {
+            if (managesAll(actor) || isMember(d, actor)) {
                 r.add(d);
             }
         }
@@ -64,14 +69,14 @@ public class DepartmentService {
         return own != null && own == d.id();
     }
 
-    /** Sếp quản lí mọi phòng, trưởng phòng quản lí phòng mình; phòng của sếp tự động nên không ai sửa tay. */
+    /** Sếp và admin quản lí mọi phòng, trưởng phòng quản lí phòng mình; phòng của sếp tự động nên không ai sửa tay. */
     public boolean canManage(Department d, UserAccount actor) {
-        return !d.bossRoom() && (actor.getRole() == Role.HR_BOSS || actor.getUsername().equals(d.head()));
+        return !d.bossRoom() && (managesAll(actor) || actor.getUsername().equals(d.head()));
     }
 
     public synchronized List<UserAccount> membersFor(UserAccount actor, long id) throws DepartmentException {
         Department d = require(id);
-        if (!isMember(d, actor) && !canManage(d, actor)) {
+        if (!managesAll(actor) && !isMember(d, actor) && !canManage(d, actor)) {
             throw new DepartmentException("Bạn không thuộc phòng ban này");
         }
         return members(d);
@@ -98,10 +103,10 @@ public class DepartmentService {
 
     // ------------------------------------------------------------------ quản lí phòng
 
-    /** Sếp tạo phòng, không giới hạn số lượng. Người được chọn làm trưởng phòng tự động thành quản lí. */
+    /** Sếp hoặc admin tạo phòng, không giới hạn số lượng. Người được chọn làm trưởng phòng tự động thành quản lí. */
     public synchronized Department create(UserAccount actor, String rawName, String headName)
             throws DepartmentException {
-        requireBoss(actor);
+        requireTop(actor);
         String name = rawName == null ? "" : rawName.strip();
         if (name.isEmpty() || name.length() > MAX_NAME || name.chars().anyMatch(Character::isISOControl)) {
             throw new DepartmentException("Tên phòng ban từ 1 đến " + MAX_NAME + " ký tự");
@@ -123,9 +128,9 @@ public class DepartmentService {
         return d;
     }
 
-    /** Sếp đổi trưởng phòng; người cũ ở lại phòng với vai trò nhân viên. */
+    /** Sếp hoặc admin đổi trưởng phòng; người cũ ở lại phòng với vai trò nhân viên. */
     public synchronized void setHead(UserAccount actor, long id, String headName) throws DepartmentException {
-        requireBoss(actor);
+        requireTop(actor);
         Department d = requireNormal(id);
         UserAccount head = requireCandidate(headName);
         if (head.getUsername().equals(d.head())) {
@@ -161,7 +166,7 @@ public class DepartmentService {
         Department d = requireManageable(actor, id);
         UserAccount u = requireUser(username);
         if (u.getUsername().equals(d.head())) {
-            throw new DepartmentException("Không xóa được trưởng phòng; sếp hãy đổi trưởng phòng trước");
+            throw new DepartmentException("Không xóa được trưởng phòng; hãy đổi trưởng phòng trước");
         }
         Long own = dao.departmentOf(u.getUsername());
         if (own == null || own != id) {
@@ -177,9 +182,6 @@ public class DepartmentService {
         }
         if (target.getRole() == Role.HR_BOSS || role == Role.HR_BOSS) {
             throw new DepartmentException("Không đổi được vai trò sếp");
-        }
-        if (actor.getRole() != Role.HR_BOSS && (target.getRole() == Role.HR_MANAGER || role == Role.HR_MANAGER)) {
-            throw new DepartmentException("Chỉ sếp được chỉ định hoặc bãi nhiệm quản lí");
         }
         if (role != target.getRole() && dao.departmentOf(target.getUsername()) != null) {
             throw new DepartmentException(target.getUsername()
@@ -268,14 +270,14 @@ public class DepartmentService {
     private Department requireManageable(UserAccount actor, long id) throws DepartmentException {
         Department d = requireNormal(id);
         if (!canManage(d, actor)) {
-            throw new DepartmentException("Chỉ sếp hoặc trưởng phòng này được thêm/xóa thành viên");
+            throw new DepartmentException("Chỉ sếp, admin hoặc trưởng phòng này được thêm/xóa thành viên");
         }
         return d;
     }
 
-    private static void requireBoss(UserAccount actor) throws DepartmentException {
-        if (actor.getRole() != Role.HR_BOSS) {
-            throw new DepartmentException("Chỉ sếp được thực hiện thao tác này");
+    private static void requireTop(UserAccount actor) throws DepartmentException {
+        if (!managesAll(actor)) {
+            throw new DepartmentException("Chỉ sếp hoặc admin được thực hiện thao tác này");
         }
     }
 
