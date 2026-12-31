@@ -14,7 +14,7 @@
 
 | STT | Task | Việc cụ thể | Trạng thái |
 |---|---|---|---|
-| HR-00 | Tạo repo GitHub riêng cho HR Messenger | Tạo repo mới, đổi `origin` của thư mục `hr-messenger` (hoặc clone riêng ra ngoài worktree này) sang repo đó, push nhánh `main` lần đầu. HR Messenger không thuộc repo ShopPC-Website. | Xong |
+| HR-00 | Tạo repo GitHub riêng cho HR Messenger | Tạo repo mới, đổi `origin` của thư mục `hr-messenger` (hoặc clone riêng ra ngoài worktree này) sang repo đó, push nhánh `main` lần đầu. | Xong |
 
 ## Danh sách task
 

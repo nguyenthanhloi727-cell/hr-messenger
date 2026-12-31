@@ -1,6 +1,6 @@
 # HR Messenger
 
-Ứng dụng nhắn tin client-server có mã hoá cho phòng Nhân sự (đồ án riêng, thuyết trình/demo thứ 5). Repo độc lập, không liên quan đồ án ShopPC-Website.
+Ứng dụng nhắn tin client-server có mã hoá cho phòng Nhân sự (đồ án riêng, thuyết trình/demo thứ 5). Repo độc lập.
 
 Đặc tả chi tiết: [PLAN.md](PLAN.md). Danh sách việc: [PROGRESS.md](PROGRESS.md).
 
