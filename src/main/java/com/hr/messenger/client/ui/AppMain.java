@@ -8,7 +8,7 @@ import javax.swing.SwingUtilities;
 
 /**
  * Điểm khởi chạy client bằng giao diện Swing (JFrame Form): mở {@link LoginFrame}, đăng nhập
- * xong thì mở {@link ChatFrame}, {@link DepartmentFrame} (admin không thuộc phòng nào nên chỉ mở khi bấm nút),
+ * xong thì mở {@link ChatFrame}, {@link DepartmentFrame} (tạo sẵn để nhận tin, chỉ hiện khi bấm nút "Phòng ban"),
  * và thêm {@link AdminFrame} nếu là {@link Role#HR_ADMIN} hoặc {@link Role#HR_BOSS}.
  * Đăng xuất ở màn hình nào cũng đóng các màn hình còn lại rồi quay về {@link LoginFrame}.
  */
@@ -49,13 +49,10 @@ public final class AppMain {
             showLogin();
         };
 
-        deptRef[0] = new DepartmentFrame(session);
-        chatRef[0] = new ChatFrame(session, goBack, () -> deptRef[0].setVisible(true));
+        deptRef[0] = new DepartmentFrame(session, m -> chatRef[0].baoTinPhongBan(m.from()));
+        chatRef[0] = new ChatFrame(session, goBack, () -> deptRef[0].hien());
         chatRef[0].setVisible(true);
-        if (session.getRole() != Role.HR_ADMIN) {
-            deptRef[0].setLocation(chatRef[0].getX() + 40, chatRef[0].getY() + 40);
-            deptRef[0].setVisible(true);
-        }
+        deptRef[0].setLocation(chatRef[0].getX() + 40, chatRef[0].getY() + 40);
 
         if (session.getRole() == Role.HR_ADMIN || session.getRole() == Role.HR_BOSS) {
             adminRef[0] = new AdminFrame(session, goBack);

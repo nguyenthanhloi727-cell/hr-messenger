@@ -154,6 +154,15 @@ public class ChatFrame extends javax.swing.JFrame {
         });
     }
 
+    /** Có tin phòng ban trong lúc cửa sổ phòng ban đang đóng: đổi màu nút và báo ở dòng trạng thái. */
+    void baoTinPhongBan(String nguoiGui) {
+        java.awt.Color xanh = new java.awt.Color(0, 0, 150);
+        btnPhongBan.setForeground(xanh);
+        btnPhongBan.setText("Phòng ban ●");
+        lblStatus.setForeground(xanh);
+        lblStatus.setText("Có tin phòng ban mới từ " + nguoiGui + " — bấm \"Phòng ban\" để xem.");
+    }
+
     private void appendDong(ChatMessage msg) {
         boolean minhGui = msg.from().equalsIgnoreCase(session.getUsername());
         String nguoiHien = minhGui ? "Tôi" : msg.from();
@@ -374,6 +383,8 @@ public class ChatFrame extends javax.swing.JFrame {
     }//GEN-LAST:event_btnFingerprintActionPerformed
 
     private void btnPhongBanActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnPhongBanActionPerformed
+        btnPhongBan.setForeground(null); // đã mở xem: bỏ dấu tin mới
+        btnPhongBan.setText("Phòng ban");
         onPhongBan.run();
     }//GEN-LAST:event_btnPhongBanActionPerformed
 

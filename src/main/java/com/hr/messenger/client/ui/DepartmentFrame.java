@@ -33,14 +33,17 @@ public class DepartmentFrame extends javax.swing.JFrame {
             DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault());
 
     private final transient ClientSession session;
+    private final transient Consumer<DepartmentMessage> khiDangDong;
     /** Tin của phòng đang mở, theo id: tin đẩy tới và lịch sử tải về có thể trùng nhau, gộp theo id là hết trùng. */
     private final transient Map<Long, DepartmentMessage> tinNhan = new TreeMap<>();
     private transient DepartmentInfo phongDangMo;
     private boolean dangNapPhong;
     private boolean daKetThuc;
 
-    public DepartmentFrame(ClientSession session) {
+    /** @param khiDangDong gọi trên Event Dispatch Thread khi có tin phòng ban mà cửa sổ này chưa mở. */
+    public DepartmentFrame(ClientSession session, Consumer<DepartmentMessage> khiDangDong) {
         this.session = session;
+        this.khiDangDong = khiDangDong;
         initComponents();
         setTitle("Phòng ban - " + session.getUsername());
         cboPhong.setRenderer(new DefaultListCellRenderer() {
@@ -58,7 +61,14 @@ public class DepartmentFrame extends javax.swing.JFrame {
         taiPhong();
     }
 
-    /** Đóng hẳn khi đăng xuất: tin tới muộn không được mở lại cửa sổ. */
+    /** Mở cửa sổ khi người dùng bấm nút "Phòng ban" (kể cả đang thu nhỏ hoặc nằm dưới cửa sổ khác). */
+    void hien() {
+        setVisible(true);
+        setExtendedState(getExtendedState() & ~ICONIFIED);
+        toFront();
+    }
+
+    /** Đóng hẳn khi đăng xuất: kết quả mạng và tin tới muộn bị bỏ qua. */
     void ketThuc() {
         daKetThuc = true;
         dispose();
@@ -69,9 +79,7 @@ public class DepartmentFrame extends javax.swing.JFrame {
             return;
         }
         if (!isVisible()) {
-            setAutoRequestFocus(false); // người dùng đã đóng cửa sổ: hiện lại nhưng không cướp con trỏ đang gõ
-            setVisible(true);
-            setAutoRequestFocus(true);
+            khiDangDong.accept(m); // không tự bật cửa sổ, chỉ báo bên màn chat
         }
         if (phongDangMo != null && phongDangMo.id() == m.departmentId()) {
             tinNhan.put(m.id(), m);
@@ -236,6 +244,7 @@ public class DepartmentFrame extends javax.swing.JFrame {
     private javax.swing.JButton btnTaiLai;
     private javax.swing.JButton btnTaoPhong;
     private javax.swing.JButton btnThem;
+    private javax.swing.JButton btnThoat;
     private javax.swing.JButton btnXoa;
     private javax.swing.JComboBox<DepartmentInfo> cboPhong;
     private javax.swing.JLabel jLabel1;
@@ -264,6 +273,7 @@ public class DepartmentFrame extends javax.swing.JFrame {
         jLabel1 = new javax.swing.JLabel();
         cboPhong = new javax.swing.JComboBox<>();
         btnTaiLai = new javax.swing.JButton();
+        btnThoat = new javax.swing.JButton();
         jScrollPane1 = new javax.swing.JScrollPane();
         txtTinNhan = new javax.swing.JTextArea();
         jScrollPane2 = new javax.swing.JScrollPane();
@@ -298,6 +308,13 @@ public class DepartmentFrame extends javax.swing.JFrame {
         btnTaiLai.addActionListener(new java.awt.event.ActionListener() {
             public void actionPerformed(java.awt.event.ActionEvent evt) {
                 btnTaiLaiActionPerformed(evt);
+            }
+        });
+
+        btnThoat.setText("Thoát");
+        btnThoat.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                btnThoatActionPerformed(evt);
             }
         });
 
@@ -376,7 +393,9 @@ public class DepartmentFrame extends javax.swing.JFrame {
                         .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
                         .addComponent(cboPhong, 0, 360, Short.MAX_VALUE)
                         .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                        .addComponent(btnTaiLai))
+                        .addComponent(btnTaiLai)
+                        .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
+                        .addComponent(btnThoat))
                     .addGroup(layout.createSequentialGroup()
                         .addComponent(jScrollPane1, javax.swing.GroupLayout.DEFAULT_SIZE, 420, Short.MAX_VALUE)
                         .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
@@ -417,7 +436,8 @@ public class DepartmentFrame extends javax.swing.JFrame {
                 .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
                     .addComponent(jLabel1)
                     .addComponent(cboPhong, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
-                    .addComponent(btnTaiLai))
+                    .addComponent(btnTaiLai)
+                    .addComponent(btnThoat))
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
                 .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
                     .addComponent(jScrollPane1, javax.swing.GroupLayout.DEFAULT_SIZE, 260, Short.MAX_VALUE)
@@ -460,6 +480,10 @@ public class DepartmentFrame extends javax.swing.JFrame {
     private void btnTaiLaiActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnTaiLaiActionPerformed
         taiPhong();
     }//GEN-LAST:event_btnTaiLaiActionPerformed
+
+    private void btnThoatActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnThoatActionPerformed
+        dispose(); // chỉ đóng cửa sổ phòng ban, vẫn đăng nhập; bấm "Phòng ban" ở màn chat để mở lại
+    }//GEN-LAST:event_btnThoatActionPerformed
 
     private void btnGuiActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnGuiActionPerformed
         DepartmentInfo d = phongDangMo;
