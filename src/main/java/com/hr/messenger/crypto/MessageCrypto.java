@@ -4,6 +4,7 @@ import com.hr.messenger.common.Packet;
 import java.nio.charset.StandardCharsets;
 import java.security.PrivateKey;
 import java.security.PublicKey;
+import java.util.Map;
 import javax.crypto.SecretKey;
 
 /**
@@ -46,6 +47,40 @@ public final class MessageCrypto {
         String wrapped = iAmSender ? packet.keyForSender : packet.keyForRecipient;
         SecretKey aes = CryptoUtil.unwrapKey(myPrivateKey, wrapped);
         return CryptoUtil.aesDecrypt(aes, packet.body);
+    }
+
+    /**
+     * Mã hóa một tin phòng ban: nội dung mã một lần bằng AES, khóa AES bọc riêng cho từng thành viên
+     * (mỗi phần tử của {@code packet.items}: to = tên, body = khóa đã bọc). Chữ ký gắn với id phòng.
+     */
+    public static void encryptForDepartment(Packet packet, long departmentId, String plain,
+            Map<String, PublicKey> members, PrivateKey senderPriv) {
+        SecretKey aes = CryptoUtil.newAesKey();
+        packet.body = CryptoUtil.aesEncrypt(aes, plain);
+        packet.items.clear();
+        members.forEach((name, pub) -> {
+            Packet key = new Packet();
+            key.to = name;
+            key.body = CryptoUtil.wrapKey(pub, aes);
+            packet.items.add(key);
+        });
+        packet.extra.put(SIG_KEY, CryptoUtil.sign(senderPriv, departmentBytes(departmentId, packet.body)));
+    }
+
+    /** Kiểm chữ ký rồi giải mã tin phòng ban; khóa của mình nằm ở {@code packet.keyForRecipient}. */
+    public static String decryptFromDepartment(Packet packet, long departmentId, PrivateKey myPrivateKey,
+            PublicKey senderPub) throws CryptoException {
+        String signature = packet.extra.get(SIG_KEY);
+        if (signature == null || packet.body == null || packet.keyForRecipient == null
+                || !CryptoUtil.verify(senderPub, departmentBytes(departmentId, packet.body), signature)) {
+            throw new CryptoException("Chữ ký người gửi không hợp lệ", null);
+        }
+        return CryptoUtil.aesDecrypt(CryptoUtil.unwrapKey(myPrivateKey, packet.keyForRecipient), packet.body);
+    }
+
+    /** Ký kèm id phòng để không ai chép tin 1-1 hay tin phòng này sang phòng khác mà chữ ký vẫn đúng. */
+    private static byte[] departmentBytes(long departmentId, String body) {
+        return ("dept:" + departmentId + "\n" + body).getBytes(StandardCharsets.UTF_8);
     }
 
     private static byte[] bodyBytes(Packet packet) {

@@ -89,12 +89,17 @@ Server chỉ thấy bản mã nên không đọc được nội dung tin nhắn.
 
 ## 6. Phân quyền
 
-| Thao tác | HR_STAFF | HR_ADMIN |
-|---|---|---|
-| Đăng nhập | ✔ | ✔ |
-| Lấy khóa công khai, gửi tin, xem lịch sử của mình, danh sách user / online | ✔ | ✔ |
-| Khóa/mở khóa tài khoản, đổi vai trò | ✘ | ✔ |
+| Thao tác | HR_STAFF | HR_MANAGER | HR_ADMIN | HR_BOSS |
+|---|---|---|---|---|
+| Đăng nhập, nhắn 1-1, xem lịch sử của mình, danh sách user / online | ✔ | ✔ | ✔ | ✔ |
+| Nhắn và đọc tin phòng ban mình thuộc về | ✔ | ✔ | (không thuộc phòng nào) | chỉ phòng "Ban quản lí" |
+| Thêm/xóa nhân viên của phòng | ✘ | phòng mình | ✘ | mọi phòng |
+| Tạo phòng ban (không giới hạn), đổi trưởng phòng, chỉ định quản lí | ✘ | ✘ | ✘ | ✔ |
+| Khóa/mở khóa tài khoản, đổi vai trò | ✘ | ✘ | ✔ (trừ sếp; không đụng vai trò quản lí) | ✔ |
 
+- **Sếp** (`HR_BOSS`) tạo sẵn lúc khởi động từ `HR_BOSS_USERNAME` (mặc định `sep`) / `HR_BOSS_PASSWORD`. Không ai gán được vai trò này, khóa hay đổi vai trò tài khoản sếp.
+- **Trưởng phòng = quản lí:** được sếp chọn làm trưởng phòng thì tự thành `HR_MANAGER`; bị thay thì về `HR_STAFF` và ở lại phòng.
+- Đặt `HR_DEMO_PASSWORD` thì server tạo sẵn 2 quản lí mẫu `quanly1`, `quanly2` (chỉ dùng khi demo).
 - Quyền kiểm ở server (`AccessControl`). Client chỉ ẩn nút.
 - Server tự gán người gửi theo phiên đăng nhập, không tin `from` do client gửi.
 - Lịch sử chỉ trả cuộc trò chuyện của chính người đăng nhập.
@@ -117,6 +122,12 @@ Mỗi gói có `requestId` để ghép gói trả lời với đúng yêu cầu,
 | ONLINE_LIST | C↔S | Danh sách người đang online |
 | USER_STATUS | S→C | Báo người khác online/offline |
 | ADMIN_LOCK_USER / ADMIN_SET_ROLE | C→S | Quản trị |
+| DEPT_LIST / DEPT_MEMBERS | C↔S | Phòng mình thấy được / thành viên kèm khóa công khai |
+| DEPT_CREATE / DEPT_SET_HEAD | C→S | Chỉ sếp: tạo phòng, đổi trưởng phòng |
+| DEPT_ADD_MEMBER / DEPT_REMOVE_MEMBER | C→S | Sếp hoặc trưởng phòng đó |
+| DEPT_CHANGED | S→C | Phòng ban/thành viên/vai trò vừa đổi, client tải lại |
+| SEND_DEPT_MESSAGE / INCOMING_DEPT_MESSAGE | C→S / S→C | Nhắn cả phòng (kèm khóa bọc cho từng thành viên) / đẩy tới từng người |
+| GET_DEPT_HISTORY / DEPT_HISTORY | C↔S | Lịch sử phòng, chỉ gồm tin người hỏi có khóa |
 | PING | C→S | Heartbeat: client gửi định kỳ 15–30 giây/lần; server trả OK |
 | OK / ERROR | S→C | Phản hồi chung |
 
@@ -128,6 +139,13 @@ Mỗi gói có `requestId` để ghép gói trả lời với đúng yêu cầu,
 5. **Bị khóa:** admin gửi `ADMIN_LOCK_USER` → server khóa, đóng phiên đang mở của người đó.
 
 Sequence diagram cho 4 luồng trên (đăng nhập, gửi tin, offline, bị kick) nằm ở mục 9.
+
+### 7.3 Phòng ban (HR-24)
+- **Thành viên:** mỗi người thuộc tối đa một phòng; mỗi phòng một trưởng phòng; mọi thành viên đều nhắn được. Sếp quản lí mọi phòng nhưng không nằm trong phòng nên không nhận, không đọc được tin.
+- **"Ban quản lí":** phòng tạo sẵn gồm sếp và mọi `HR_MANAGER`, tính theo vai trò nên không thêm/xóa tay.
+- **Mã hóa:** mỗi tin một khóa AES; client bọc khóa đó bằng RSA cho từng thành viên và ký bản mã kèm id phòng (không chép tin sang phòng khác được). Server vẫn không đọc được nội dung.
+- **Server kiểm** danh sách khóa phải khớp đúng thành viên lúc lưu; lệch (vừa thêm/xóa người) thì trả ERROR `staleMembers`, client lấy lại danh sách và gửi lại.
+- **Hệ quả:** người mới vào không đọc được tin cũ; tài khoản tạo sẵn chưa đăng nhập lần nào chưa có khóa nên không nhận được tin, người gửi được báo tên.
 
 ## 8. Độ ổn định
 
@@ -153,6 +171,8 @@ Kiểu dữ liệu gợi ý: `NVARCHAR` cho chuỗi tiếng Việt, `DATETIME2` 
 **users**: tên đăng nhập (khóa chính), mật khẩu băm, vai trò, khóa công khai, trạng thái khóa, số lần sai liên tiếp, thời điểm hết khóa.
 
 **messages**: id, người gửi, người nhận, nội dung (bản mã), (các khóa bọc nếu E2E), chữ ký, thời gian, cờ `delivered`.
+
+**departments / department_members / department_messages / department_message_keys** (HR-24): phòng ban, thành viên (khóa chính là username nên mỗi người một phòng), bản mã của tin, và khóa bọc + cờ `delivered` cho từng người nhận. CSDL đã có từ trước chỉ cần chạy lại `schema.sql`.
 
 ## 10. Kiểm thử và báo cáo
 
@@ -206,7 +226,7 @@ Kiểu dữ liệu gợi ý: `NVARCHAR` cho chuỗi tiếng Việt, `DATETIME2` 
 
 ## 14. Hạn chế đã biết
 - Nếu E2E: khóa riêng nằm trên một máy; đăng nhập máy khác hoặc quên mật khẩu thì không đọc lại được lịch sử cũ.
-- Chỉ nhắn tin 1-1, chưa có nhóm.
+- Phòng ban chưa có đổi tên, giải tán; chưa có nhóm chat tự do ngoài phòng ban.
 - Mỗi tài khoản chỉ một phiên: đăng nhập nơi khác thì phiên cũ bị đóng. Admin không thể tự khóa / tự đổi vai trò của chính mình (tránh mất hết admin).
 - Vai trò và trạng thái khóa được server đọc lại mỗi gói tin, nên đổi vai trò/khóa có hiệu lực ngay với phiên đang mở.
 - Lịch sử chat: tin không giải mã được hiển thị "[Không giải mã được tin này]" thay vì làm hỏng cả lịch sử.

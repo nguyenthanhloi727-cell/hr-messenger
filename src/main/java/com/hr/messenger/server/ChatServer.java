@@ -33,6 +33,7 @@ public class ChatServer {
     private final UserDao userDao;
     private final MessageDao messageDao;
     private final AuthService auth;
+    private final DepartmentService departments;
     private final ExecutorService pool = Executors.newFixedThreadPool(MAX_CLIENTS);
     /** username -> handler của người đang online. */
     private final Map<String, ClientHandler> online = new ConcurrentHashMap<>();
@@ -42,16 +43,26 @@ public class ChatServer {
     private final SSLServerSocketFactory socketFactory; // null = nạp keystore từ biến môi trường lúc start()
 
     public ChatServer(int port, UserDao userDao, MessageDao messageDao) {
-        this(port, userDao, messageDao, new AuthService(userDao), null);
+        this(port, userDao, messageDao, new InMemoryDepartmentDao());
+    }
+
+    public ChatServer(int port, UserDao userDao, MessageDao messageDao, DepartmentDao departmentDao) {
+        this(port, userDao, messageDao, departmentDao, new AuthService(userDao), null);
     }
 
     /** Dùng cho test tích hợp: truyền sẵn AuthService (admin tạo sẵn) và factory TLS thay vì đọc biến môi trường. */
     public ChatServer(int port, UserDao userDao, MessageDao messageDao, AuthService auth,
             SSLServerSocketFactory socketFactory) {
+        this(port, userDao, messageDao, new InMemoryDepartmentDao(), auth, socketFactory);
+    }
+
+    public ChatServer(int port, UserDao userDao, MessageDao messageDao, DepartmentDao departmentDao, AuthService auth,
+            SSLServerSocketFactory socketFactory) {
         this.port = port;
         this.userDao = userDao;
         this.messageDao = messageDao;
         this.auth = auth;
+        this.departments = new DepartmentService(userDao, departmentDao);
         this.socketFactory = socketFactory;
     }
 
@@ -92,6 +103,7 @@ public class ChatServer {
     UserDao users() { return userDao; }
     MessageDao messages() { return messageDao; }
     AuthService auth() { return auth; }
+    DepartmentService departments() { return departments; }
 
     /** Mỗi tài khoản một phiên: phiên cũ (nếu có) bị đóng để không còn phiên "ma" không nhận được tin đẩy. */
     void markOnline(String username, ClientHandler h) {
@@ -110,6 +122,13 @@ public class ChatServer {
     boolean deliver(String username, Packet p) {
         ClientHandler h = online.get(username);
         return h != null && h.send(p);
+    }
+
+    /** Đẩy gói tới mọi người đang online. */
+    void broadcast(Packet p) {
+        for (ClientHandler h : online.values()) {
+            h.send(p);
+        }
     }
 
     /** Đóng ngay phiên đang mở của {@code username} nếu đang online (dùng khi admin khóa tài khoản). */
@@ -156,6 +175,6 @@ public class ChatServer {
 
     public static void main(String[] args) throws IOException {
         int port = args.length > 0 ? Integer.parseInt(args[0]) : DEFAULT_PORT;
-        new ChatServer(port, SqlUserDao.fromEnv(), SqlMessageDao.fromEnv()).start();
+        new ChatServer(port, SqlUserDao.fromEnv(), SqlMessageDao.fromEnv(), SqlDepartmentDao.fromEnv()).start();
     }
 }

@@ -24,7 +24,7 @@ public class AdminFrame extends javax.swing.JFrame {
     private final Runnable onLogout;
 
     /**
-     * @param session  phiên đã đăng nhập với vai trò {@code HR_ADMIN}.
+     * @param session  phiên đã đăng nhập với vai trò {@code HR_ADMIN} hoặc {@code HR_BOSS}.
      * @param onLogout gọi lại (trên Event Dispatch Thread) sau khi đăng xuất xong; có thể
      *                 {@code null} nếu không cần mở lại màn hình đăng nhập.
      */
@@ -33,7 +33,10 @@ public class AdminFrame extends javax.swing.JFrame {
         this.onLogout = onLogout;
         initComponents();
         setTitle("Quản trị - " + session.getUsername());
-        cboVaiTro.setModel(new javax.swing.DefaultComboBoxModel<>(Role.values()));
+        // Vai trò sếp không gán được cho ai; quản lí thì chỉ sếp chỉ định (server cũng kiểm lại).
+        cboVaiTro.setModel(new javax.swing.DefaultComboBoxModel<>(session.getRole() == Role.HR_BOSS
+                ? new Role[] {Role.HR_STAFF, Role.HR_MANAGER, Role.HR_ADMIN}
+                : new Role[] {Role.HR_STAFF, Role.HR_ADMIN}));
         setLocationRelativeTo(null);
         session.onDisconnected(this::onMatKetNoi);
         taiDanhSach();

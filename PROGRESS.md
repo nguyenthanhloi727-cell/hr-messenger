@@ -43,6 +43,7 @@
 | HR-21 | Chạy đủ bộ test mục 10 PLAN.md, ghi lại kết quả | `docs/TESTS.md` (mới) | Tất cả ca test mục 10 PLAN.md pass, có ghi chú | Xong |
 | HR-22 | Hoàn thiện báo cáo: sequence diagram cuối cùng, bảng giao thức, bảng test case | `docs/REPORT.md` (mới) hoặc file báo cáo nhóm yêu cầu | Đọc lại đủ 3 mục theo yêu cầu mục 10 PLAN.md | Xong |
 | HR-23 | `AppMain` (điểm khởi chạy Swing): mở `LoginFrame`, đăng nhập xong mở `ChatFrame` (+ `AdminFrame` nếu `HR_ADMIN`); đăng xuất ở màn nào cũng quay về `LoginFrame`. `pom.xml`: `maven-jar-plugin` đặt `AppMain` làm Main-Class để NetBeans "Run Project" chạy thẳng vào UI thay vì console (`ClientMain`) | `client/ui/AppMain.java` (mới), `pom.xml` | `mvn -q compile`; mở project bằng NetBeans (Open Project → thư mục chứa `pom.xml`), Run Project ra `LoginFrame`, đăng nhập mở đúng `ChatFrame`/`AdminFrame` | Xong |
+| HR-24 | Phòng ban: một người nhắn cả phòng thấy (mã hoá cho từng thành viên); tài khoản sếp tạo sẵn, vai trò quản lí, phòng "Ban quản lí" gồm sếp + mọi quản lí; sếp tạo phòng không giới hạn (mục 6, 7.3 PLAN.md) | `server/Department*.java`, `server/*DepartmentDao.java` (mới), `client/ui/DepartmentFrame.*` (mới), `common/`, `server/`, `client/`, `crypto/MessageCrypto.java`, `schema.sql` | `mvn test` (có `DepartmentTest`); chạy lại `schema.sql` không lỗi; sếp tạo phòng, trưởng phòng nhắn, nhân viên nhận trên UI | Xong |
 
 ## Ghi chú chống chồng chéo
 - Các task **liên tiếp cùng 1 file** (vd HR-04/HR-05 cùng `AuthService.java`) phải làm **tuần tự**, không chạy song song 2 phiên AI trên cùng file.

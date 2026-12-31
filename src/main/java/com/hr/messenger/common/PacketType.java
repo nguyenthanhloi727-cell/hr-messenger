@@ -18,7 +18,19 @@ public enum PacketType {
     USER_LIST,          // client <-> server: items rỗng -> danh sách tên trong extra / items
     ONLINE_LIST,        // client <-> server: danh sách người đang online
     USER_STATUS,        // server -> client: báo người khác online/offline
-    // --- quản trị (chỉ HR_ADMIN) ---
+    // --- phòng ban (extra["dept"] = id phòng) ---
+    DEPT_LIST,          // client <-> server: phòng mình thấy được (sếp thấy mọi phòng)
+    DEPT_MEMBERS,       // client <-> server: thành viên kèm khóa công khai
+    DEPT_CREATE,        // chỉ sếp: text = tên phòng, to = trưởng phòng
+    DEPT_SET_HEAD,      // chỉ sếp: to = trưởng phòng mới
+    DEPT_ADD_MEMBER,    // sếp / trưởng phòng: to = nhân viên
+    DEPT_REMOVE_MEMBER, // sếp / trưởng phòng: to = nhân viên
+    DEPT_CHANGED,       // server -> client: phòng ban/thành viên/vai trò vừa đổi, hãy tải lại
+    SEND_DEPT_MESSAGE,  // client -> server: body (đã mã hóa), items = khóa bọc cho từng thành viên (to, body)
+    INCOMING_DEPT_MESSAGE, // server -> client: tin phòng ban, keyForRecipient = khóa của người nhận
+    GET_DEPT_HISTORY,   // client -> server
+    DEPT_HISTORY,       // server -> client: items
+    // --- quản trị (HR_ADMIN và HR_BOSS) ---
     ADMIN_LOCK_USER,    // to = tên cần khóa/mở khóa, extra["locked"] = true/false
     ADMIN_SET_ROLE,     // to = tên, extra["role"]
     // --- heartbeat ---

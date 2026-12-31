@@ -27,15 +27,18 @@ public class ChatFrame extends javax.swing.JFrame {
 
     private final ClientSession session;
     private final Runnable onLogout;
+    private final Runnable onPhongBan;
 
     /**
      * @param session  phiên đã đăng nhập, dùng để gửi/nhận và lấy lịch sử.
      * @param onLogout gọi lại (trên Event Dispatch Thread) sau khi đăng xuất xong; có thể
      *                 {@code null} nếu không cần mở lại màn hình đăng nhập.
+     * @param onPhongBan mở cửa sổ phòng ban khi bấm nút "Phòng ban".
      */
-    public ChatFrame(ClientSession session, Runnable onLogout) {
+    public ChatFrame(ClientSession session, Runnable onLogout, Runnable onPhongBan) {
         this.session = session;
         this.onLogout = onLogout;
+        this.onPhongBan = onPhongBan;
         initComponents();
         setTitle("Trò chuyện - " + session.getUsername() + " (" + session.getRole() + ")");
         setLocationRelativeTo(null);
@@ -92,6 +95,7 @@ public class ChatFrame extends javax.swing.JFrame {
     private javax.swing.JButton btnDangXuat;
     private javax.swing.JButton btnFingerprint;
     private javax.swing.JButton btnGui;
+    private javax.swing.JButton btnPhongBan;
     private javax.swing.JButton btnXemLichSu;
     private javax.swing.JLabel jLabel1;
     private javax.swing.JLabel jLabel2;
@@ -118,6 +122,7 @@ public class ChatFrame extends javax.swing.JFrame {
         txtNoiDung = new javax.swing.JTextField();
         btnGui = new javax.swing.JButton();
         btnFingerprint = new javax.swing.JButton();
+        btnPhongBan = new javax.swing.JButton();
         btnDangXuat = new javax.swing.JButton();
         lblStatus = new javax.swing.JLabel();
 
@@ -162,6 +167,13 @@ public class ChatFrame extends javax.swing.JFrame {
             }
         });
 
+        btnPhongBan.setText("Phòng ban");
+        btnPhongBan.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                btnPhongBanActionPerformed(evt);
+            }
+        });
+
         btnDangXuat.setText("Đăng xuất");
         btnDangXuat.addActionListener(new java.awt.event.ActionListener() {
             public void actionPerformed(java.awt.event.ActionEvent evt) {
@@ -183,11 +195,13 @@ public class ChatFrame extends javax.swing.JFrame {
                     .addGroup(layout.createSequentialGroup()
                         .addComponent(jLabel1)
                         .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                        .addComponent(txtNguoiNhan)
+                        .addComponent(txtNguoiNhan, javax.swing.GroupLayout.DEFAULT_SIZE, 160, Short.MAX_VALUE)
                         .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
                         .addComponent(btnXemLichSu)
                         .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
                         .addComponent(btnFingerprint)
+                        .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
+                        .addComponent(btnPhongBan)
                         .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
                         .addComponent(btnDangXuat))
                     .addGroup(layout.createSequentialGroup()
@@ -208,6 +222,7 @@ public class ChatFrame extends javax.swing.JFrame {
                     .addComponent(txtNguoiNhan, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
                     .addComponent(btnXemLichSu)
                     .addComponent(btnFingerprint)
+                    .addComponent(btnPhongBan)
                     .addComponent(btnDangXuat))
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
                 .addComponent(jScrollPane1, javax.swing.GroupLayout.DEFAULT_SIZE, 260, Short.MAX_VALUE)
@@ -263,6 +278,10 @@ public class ChatFrame extends javax.swing.JFrame {
         lblStatus.setText("Đang lấy fingerprint...");
         new FingerprintWorker(nguoiNhan).execute();
     }//GEN-LAST:event_btnFingerprintActionPerformed
+
+    private void btnPhongBanActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnPhongBanActionPerformed
+        onPhongBan.run();
+    }//GEN-LAST:event_btnPhongBanActionPerformed
 
     private void btnDangXuatActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnDangXuatActionPerformed
         btnDangXuat.setEnabled(false);

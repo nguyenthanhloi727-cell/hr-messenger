@@ -15,6 +15,13 @@ public class AuthService {
     public static final String ADMIN_USERNAME_ENV = "HR_ADMIN_USERNAME";
     public static final String ADMIN_PASSWORD_ENV = "HR_ADMIN_PASSWORD";
     private static final String DEFAULT_ADMIN_USERNAME = "admin";
+    /** Tài khoản sếp (quyền cao nhất) tạo sẵn lúc khởi động server. */
+    public static final String BOSS_USERNAME_ENV = "HR_BOSS_USERNAME";
+    public static final String BOSS_PASSWORD_ENV = "HR_BOSS_PASSWORD";
+    private static final String DEFAULT_BOSS_USERNAME = "sep";
+    /** Chỉ để demo: đặt biến này thì tạo sẵn các quản lí {@link #DEMO_MANAGERS} dùng chung mật khẩu đó. */
+    public static final String DEMO_PASSWORD_ENV = "HR_DEMO_PASSWORD";
+    static final String[] DEMO_MANAGERS = {"quanly1", "quanly2"};
 
     /** Chống dò mật khẩu: sai liên tiếp quá số này thì tạm khóa. */
     static final int MAX_FAILED_ATTEMPTS = 5;
@@ -25,6 +32,8 @@ public class AuthService {
 
     public AuthService(UserDao users) {
         this(users, System.getenv(ADMIN_USERNAME_ENV), System.getenv(ADMIN_PASSWORD_ENV));
+        seedBossAndManagers(System.getenv(BOSS_USERNAME_ENV), System.getenv(BOSS_PASSWORD_ENV),
+                System.getenv(DEMO_PASSWORD_ENV));
     }
 
     /** Dùng cho test: truyền thẳng tài khoản admin tạo sẵn thay vì đọc biến môi trường. */
@@ -33,34 +42,54 @@ public class AuthService {
         ensureAdminAccount(adminUsername, adminPassword);
     }
 
-    /**
-     * Tạo sẵn tài khoản HR_ADMIN lúc khởi động từ biến môi trường {@link #ADMIN_USERNAME_ENV} /
-     * {@link #ADMIN_PASSWORD_ENV}, thay cho việc lấy người đăng ký đầu tiên làm admin.
-     * Mật khẩu admin không viết cứng trong code: không đặt {@link #ADMIN_PASSWORD_ENV} thì bỏ qua.
-     */
+    /** Tạo sẵn tài khoản sếp và (nếu có mật khẩu demo) các quản lí mẫu; tài khoản đã có thì giữ nguyên. */
+    public final void seedBossAndManagers(String bossUsername, String bossPassword, String demoPassword) {
+        ensureAccount(bossUsername, DEFAULT_BOSS_USERNAME, bossPassword, Role.HR_BOSS,
+                BOSS_USERNAME_ENV, BOSS_PASSWORD_ENV);
+        if (demoPassword != null && !demoPassword.isEmpty()) {
+            for (String name : DEMO_MANAGERS) {
+                // Đã tồn tại thì giữ nguyên, không cảnh báo: vai trò có thể đã được sếp đổi hợp lệ.
+                users.insert(newSeedAccount(name, demoPassword, Role.HR_MANAGER));
+            }
+        }
+    }
+
     private void ensureAdminAccount(String username, String password) {
+        ensureAccount(username, DEFAULT_ADMIN_USERNAME, password, Role.HR_ADMIN, ADMIN_USERNAME_ENV, ADMIN_PASSWORD_ENV);
+    }
+
+    /**
+     * Tạo sẵn tài khoản đặc quyền lúc khởi động từ biến môi trường, thay cho việc lấy người đăng ký đầu tiên.
+     * Mật khẩu không viết cứng trong code: không đặt biến mật khẩu thì bỏ qua.
+     */
+    private void ensureAccount(String username, String defaultUsername, String password, Role role,
+            String usernameEnv, String passwordEnv) {
         if (password == null || password.isEmpty()) {
-            ChatServer.log("CẢNH BÁO: chưa đặt biến môi trường " + ADMIN_PASSWORD_ENV
-                    + " nên không có tài khoản admin nào được tạo sẵn.");
+            ChatServer.log("CẢNH BÁO: chưa đặt biến môi trường " + passwordEnv
+                    + " nên không tạo sẵn tài khoản " + role + ".");
             return;
         }
         if (username == null || username.isEmpty()) {
-            username = DEFAULT_ADMIN_USERNAME;
+            username = defaultUsername;
         }
         UserAccount existing = users.findByUsername(username);
         if (existing != null) {
-            if (existing.getRole() != Role.HR_ADMIN) {
-                ChatServer.log("CẢNH BÁO: tài khoản '" + username + "' đã tồn tại nhưng không phải HR_ADMIN; "
-                        + "đổi " + ADMIN_USERNAME_ENV + " hoặc xóa/đổi vai trò tài khoản đó.");
+            if (existing.getRole() != role) {
+                ChatServer.log("CẢNH BÁO: tài khoản '" + username + "' đã tồn tại nhưng không phải " + role + "; "
+                        + "đổi " + usernameEnv + " hoặc xóa/đổi vai trò tài khoản đó.");
             }
             return;
         }
-        // Chưa có khóa công khai: client của admin tự sinh cặp khóa ở lần đăng nhập đầu rồi gửi lên
-        // bằng SET_PUBLIC_KEY (xem setPublicKeyIfMissing). Không sinh khóa tạm ở server vì khóa riêng
-        // tương ứng sẽ không tồn tại trên máy admin -> không giải mã được tin nhắn.
-        UserAccount admin = new UserAccount(username, CryptoUtil.hashPassword(password.toCharArray()),
-                Role.HR_ADMIN, "");
-        users.insert(admin);
+        users.insert(newSeedAccount(username, password, role));
+    }
+
+    /**
+     * Chưa có khóa công khai: client tự sinh cặp khóa ở lần đăng nhập đầu rồi gửi lên bằng SET_PUBLIC_KEY
+     * (xem setPublicKeyIfMissing). Không sinh khóa tạm ở server vì khóa riêng tương ứng sẽ không tồn tại
+     * trên máy người dùng -> không giải mã được tin nhắn.
+     */
+    private static UserAccount newSeedAccount(String username, String password, Role role) {
+        return new UserAccount(username, CryptoUtil.hashPassword(password.toCharArray()), role, "");
     }
 
     /** Khóa công khai phải là RSA >= 2048 bit hợp lệ: khóa rác sẽ làm mọi người nhắn cho user đó bị lỗi. */

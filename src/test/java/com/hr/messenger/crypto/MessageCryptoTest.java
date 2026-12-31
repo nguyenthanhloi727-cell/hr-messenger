@@ -41,6 +41,22 @@ class MessageCryptoTest {
     }
 
     @Test
+    void tinPhongBanMoiThanhVienDocDuocVaKhongChepSangPhongKhacDuoc() throws Exception {
+        KeyPair nguoiGui = CryptoUtil.newRsaKeyPair();
+        KeyPair an = CryptoUtil.newRsaKeyPair();
+        Packet goi = new Packet(PacketType.SEND_DEPT_MESSAGE);
+        MessageCrypto.encryptForDepartment(goi, 7, "Họp lúc 8h",
+                java.util.Map.of("gui", nguoiGui.getPublic(), "an", an.getPublic()), nguoiGui.getPrivate());
+        assertEquals(2, goi.items.size());
+        goi.keyForRecipient = goi.items.stream().filter(k -> k.to.equals("an")).findFirst().orElseThrow().body;
+
+        assertEquals("Họp lúc 8h",
+                MessageCrypto.decryptFromDepartment(goi, 7, an.getPrivate(), nguoiGui.getPublic()));
+        assertThrows(CryptoException.class,
+                () -> MessageCrypto.decryptFromDepartment(goi, 8, an.getPrivate(), nguoiGui.getPublic()));
+    }
+
+    @Test
     void biSuaBanMaSauKhiKySeBiTuChoiKhiGiaiMa() {
         KeyPair nguoiGui = CryptoUtil.newRsaKeyPair();
         KeyPair nguoiNhan = CryptoUtil.newRsaKeyPair();

@@ -12,6 +12,8 @@ import java.io.ObjectOutputStream;
 import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.util.HashMap;
+import java.util.Map;
 
 /** Xử lý một client: đọc gói -> kiểm quyền -> làm việc -> trả lời. */
 public class ClientHandler implements Runnable {
@@ -105,6 +107,8 @@ public class ClientHandler implements Runnable {
             case USER_LIST -> onUserList(p);
             case ADMIN_LOCK_USER -> onAdminLockUser(p);
             case ADMIN_SET_ROLE -> onAdminSetRole(p);
+            case DEPT_LIST, DEPT_MEMBERS, DEPT_CREATE, DEPT_SET_HEAD, DEPT_ADD_MEMBER, DEPT_REMOVE_MEMBER,
+                    SEND_DEPT_MESSAGE, GET_DEPT_HISTORY -> onDepartment(p);
             default -> reply(p, Packet.error("Loại gói không hỗ trợ"));
         }
     }
@@ -129,6 +133,7 @@ public class ClientHandler implements Runnable {
             ok.extra.put("publicKey", acc.getPublicKey());
             reply(p, ok);
             deliverBacklog(acc.getUsername());
+            deliverDepartmentBacklog(acc);
             broadcastUserStatus(acc.getUsername(), true);
             ChatServer.log(acc.getUsername() + " online");
         } catch (AuthService.AuthException e) {
@@ -171,6 +176,7 @@ public class ClientHandler implements Runnable {
         try {
             server.auth().setPublicKeyIfMissing(user, p.extra.get("publicKey"));
             reply(p, Packet.ok("Đã lưu khóa công khai"));
+            server.broadcast(new Packet(PacketType.DEPT_CHANGED)); // từ giờ người này nhận được tin phòng ban
         } catch (AuthService.AuthException e) {
             reply(p, Packet.error(e.getMessage()));
         }
@@ -245,7 +251,7 @@ public class ClientHandler implements Runnable {
         reply(p, r);
     }
 
-    /** Chỉ HR_ADMIN (đã kiểm ở AccessControl): khóa/mở khóa tài khoản; khóa thì kick phiên đang mở ngay. */
+    /** Chỉ HR_ADMIN / HR_BOSS (đã kiểm ở AccessControl): khóa/mở khóa tài khoản; khóa thì kick phiên đang mở ngay. */
     private void onAdminLockUser(Packet p) {
         UserAccount target = p.to == null ? null : server.users().findByUsername(p.to);
         boolean locked = Boolean.parseBoolean(p.extra.get("locked"));
@@ -257,6 +263,10 @@ public class ClientHandler implements Runnable {
             reply(p, Packet.error("Không thể tự khóa chính mình"));
             return;
         }
+        if (target.getRole() == Role.HR_BOSS) {
+            reply(p, Packet.error("Không thể khóa tài khoản sếp"));
+            return;
+        }
         target.setLocked(locked);
         server.users().update(target);
         if (locked) {
@@ -265,15 +275,11 @@ public class ClientHandler implements Runnable {
         reply(p, Packet.ok(locked ? "Đã khóa " + target.getUsername() : "Đã mở khóa " + target.getUsername()));
     }
 
-    /** Chỉ HR_ADMIN (đã kiểm ở AccessControl): đổi vai trò tài khoản. */
+    /** Chỉ HR_ADMIN / HR_BOSS (đã kiểm ở AccessControl): đổi vai trò; luật chi tiết ở DepartmentService. */
     private void onAdminSetRole(Packet p) {
         UserAccount target = p.to == null ? null : server.users().findByUsername(p.to);
         if (target == null) {
             reply(p, Packet.error("Không có người dùng " + p.to));
-            return;
-        }
-        if (target.getUsername().equals(user.getUsername())) {
-            reply(p, Packet.error("Không thể tự đổi vai trò của chính mình"));
             return;
         }
         Role role;
@@ -283,9 +289,148 @@ public class ClientHandler implements Runnable {
             reply(p, Packet.error("Vai trò không hợp lệ"));
             return;
         }
-        target.setRole(role);
-        server.users().update(target);
+        try {
+            server.departments().changeRole(user, target, role);
+        } catch (DepartmentService.DepartmentException e) {
+            reply(p, Packet.error(e.getMessage()));
+            return;
+        }
         reply(p, Packet.ok("Đã đổi vai trò " + target.getUsername() + " thành " + role));
+        server.broadcast(new Packet(PacketType.DEPT_CHANGED)); // phòng của sếp gồm mọi quản lí
+    }
+
+    // ------------------------------------------------------------------ phòng ban
+
+    private void onDepartment(Packet p) {
+        try {
+            DepartmentService depts = server.departments();
+            switch (p.type) {
+                case DEPT_LIST -> onDeptList(p);
+                case DEPT_MEMBERS -> onDeptMembers(p);
+                case SEND_DEPT_MESSAGE -> onSendDeptMessage(p);
+                case GET_DEPT_HISTORY -> onGetDeptHistory(p);
+                case DEPT_CREATE -> {
+                    Department d = depts.create(user, p.text, p.to);
+                    deptChanged(p, "Đã tạo phòng " + d.name(), d.id());
+                }
+                case DEPT_SET_HEAD -> {
+                    depts.setHead(user, deptId(p), p.to);
+                    deptChanged(p, "Đã đổi trưởng phòng", deptId(p));
+                }
+                case DEPT_ADD_MEMBER -> {
+                    depts.addMember(user, deptId(p), p.to);
+                    deptChanged(p, "Đã thêm " + p.to, deptId(p));
+                }
+                case DEPT_REMOVE_MEMBER -> {
+                    depts.removeMember(user, deptId(p), p.to);
+                    deptChanged(p, "Đã xóa " + p.to + " khỏi phòng", deptId(p));
+                }
+                default -> throw new IllegalStateException("Gói không thuộc nhóm phòng ban: " + p.type);
+            }
+        } catch (DepartmentService.StaleMembersException e) {
+            Packet err = Packet.error(e.getMessage());
+            err.extra.put("staleMembers", "true");
+            reply(p, err);
+        } catch (DepartmentService.DepartmentException e) {
+            reply(p, Packet.error(e.getMessage()));
+        }
+    }
+
+    private static long deptId(Packet p) throws DepartmentService.DepartmentException {
+        try {
+            return Long.parseLong(p.extra.get("dept"));
+        } catch (NumberFormatException e) {
+            throw new DepartmentService.DepartmentException("Thiếu phòng ban");
+        }
+    }
+
+    private void deptChanged(Packet request, String text, long id) {
+        Packet ok = Packet.ok(text);
+        ok.extra.put("dept", String.valueOf(id));
+        reply(request, ok);
+        server.broadcast(new Packet(PacketType.DEPT_CHANGED));
+    }
+
+    private void onDeptList(Packet p) {
+        Packet r = new Packet(PacketType.DEPT_LIST);
+        for (Department d : server.departments().visibleTo(user)) {
+            Packet item = new Packet();
+            item.text = d.name();
+            item.extra.put("dept", String.valueOf(d.id()));
+            item.extra.put("head", d.head() == null ? "" : d.head());
+            item.extra.put("bossRoom", String.valueOf(d.bossRoom()));
+            item.extra.put("member", String.valueOf(server.departments().isMember(d, user)));
+            item.extra.put("manageable", String.valueOf(server.departments().canManage(d, user)));
+            r.items.add(item);
+        }
+        reply(p, r);
+    }
+
+    private void onDeptMembers(Packet p) throws DepartmentService.DepartmentException {
+        Packet r = new Packet(PacketType.DEPT_MEMBERS);
+        for (UserAccount u : server.departments().membersFor(user, deptId(p))) {
+            Packet item = new Packet();
+            item.from = u.getUsername();
+            item.extra.put("role", u.getRole().name());
+            item.extra.put("online", String.valueOf(server.isOnline(u.getUsername())));
+            item.extra.put("publicKey", u.hasNoPublicKey() ? "" : u.getPublicKey());
+            r.items.add(item);
+        }
+        reply(p, r);
+    }
+
+    private void onSendDeptMessage(Packet p) throws DepartmentService.DepartmentException {
+        String sig = p.extra.get(MessageCrypto.SIG_KEY);
+        if (p.body == null || p.body.isEmpty() || p.body.length() > MAX_BODY || sig == null) {
+            throw new DepartmentService.DepartmentException("Tin nhắn không hợp lệ");
+        }
+        Map<String, String> keys = new HashMap<>();
+        for (Packet item : p.items) {
+            keys.put(item.to, item.body);
+        }
+        DepartmentMessage m = server.departments().post(user, deptId(p), p.body, sig, keys);
+        // Trả lời người gửi trước, đẩy sau: một người nhận mạng chậm không làm người gửi phải chờ.
+        Packet ok = Packet.ok("Đã gửi");
+        ok.extra.put("id", String.valueOf(m.id));
+        ok.timestamp = m.timestamp;
+        reply(p, ok);
+        for (String member : m.keys.keySet()) {
+            if (!member.equals(m.sender)) {
+                pushDepartmentMessage(m, member);
+            }
+        }
+    }
+
+    private void pushDepartmentMessage(DepartmentMessage m, String member) {
+        if (server.deliver(member, toPacket(m, member))) {
+            server.departments().dao().markDelivered(m.id, member);
+        }
+    }
+
+    private void deliverDepartmentBacklog(UserAccount acc) {
+        for (DepartmentMessage m : server.departments().undelivered(acc)) {
+            pushDepartmentMessage(m, acc.getUsername());
+        }
+    }
+
+    private void onGetDeptHistory(Packet p) throws DepartmentService.DepartmentException {
+        Packet r = new Packet(PacketType.DEPT_HISTORY);
+        for (DepartmentMessage m : server.departments().history(user, deptId(p), HISTORY_LIMIT)) {
+            r.items.add(toPacket(m, user.getUsername()));
+        }
+        reply(p, r);
+    }
+
+    private static Packet toPacket(DepartmentMessage m, String reader) {
+        Packet p = new Packet(PacketType.INCOMING_DEPT_MESSAGE);
+        p.from = m.sender;
+        p.body = m.body;
+        p.keyForRecipient = m.keys.get(reader);
+        p.extra.put(MessageCrypto.SIG_KEY, m.sig);
+        p.extra.put("dept", String.valueOf(m.departmentId));
+        p.extra.put("id", String.valueOf(m.id));
+        p.timestamp = m.timestamp;
+        return p;
     }
 
     private static Packet toPacket(StoredMessage m, PacketType type) {

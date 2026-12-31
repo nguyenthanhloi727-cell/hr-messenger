@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.security.KeyPair;
 import java.security.PublicKey;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -28,6 +29,8 @@ public class ClientSession {
     private static final long DEFAULT_TIMEOUT_MS = 10_000;
     /** Server giới hạn bản mã 20.000 ký tự Base64 (~14.000 byte bản rõ); chừa dư cho IV/tag GCM. */
     static final int MAX_PLAIN_BYTES = 14_000;
+    /** Số lần gửi lại khi thành viên phòng ban đổi đúng lúc đang gửi. */
+    private static final int MAX_SEND_ATTEMPTS = 3;
 
     private final ChatClient chatClient;
     private final KeyStoreManager keyStoreManager;
@@ -37,6 +40,8 @@ public class ClientSession {
     private volatile Role role;
     private volatile KeyPair keyPair;
     private volatile Consumer<ChatMessage> incomingMessageListener;
+    private volatile Consumer<DepartmentMessage> departmentMessageListener;
+    private volatile Runnable departmentsChangedListener;
 
     /**
      * Tin server đẩy tới trước khi phiên sẵn sàng nhận (chưa đăng nhập xong hoặc giao diện chưa đăng ký
@@ -44,11 +49,15 @@ public class ClientSession {
      */
     private final Object deliveryLock = new Object();
     private final List<Packet> pendingIncoming = new ArrayList<>();
+    private final List<Packet> pendingDepartment = new ArrayList<>();
 
     public ClientSession(ChatClient chatClient, KeyStoreManager keyStoreManager) {
         this.chatClient = chatClient;
         this.keyStoreManager = keyStoreManager;
-        this.chatClient.onPush(PacketType.INCOMING_MESSAGE, this::onIncomingMessagePush);
+        this.chatClient.onPush(PacketType.INCOMING_MESSAGE, p -> enqueuePush(pendingIncoming, p));
+        this.chatClient.onPush(PacketType.INCOMING_DEPT_MESSAGE, p -> enqueuePush(pendingDepartment, p));
+        this.chatClient.onPush(PacketType.DEPT_CHANGED, p -> fireDepartmentsChanged());
+        this.chatClient.onPush(PacketType.USER_STATUS, p -> fireDepartmentsChanged());
     }
 
     public boolean isLoggedIn() {
@@ -168,6 +177,7 @@ public class ClientSession {
             keyPair = null;
             publicKeyCache.clear();
             pendingIncoming.clear();
+            pendingDepartment.clear();
         }
     }
 
@@ -175,9 +185,7 @@ public class ClientSession {
     public void sendMessage(String to, String plainText)
             throws IOException, InterruptedException, TimeoutException, CryptoException {
         requireLoggedIn();
-        if (plainText.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_PLAIN_BYTES) {
-            throw new IOException("Tin nhắn quá dài (tối đa khoảng " + MAX_PLAIN_BYTES / 1000 + " KB)");
-        }
+        requireShortEnough(plainText);
         PublicKey recipientPub = publicKeyOf(to);
         Packet p = new Packet(PacketType.SEND_MESSAGE);
         p.to = to;
@@ -226,6 +234,169 @@ public class ClientSession {
         return result;
     }
 
+    // ------------------------------------------------------------------ phòng ban
+
+    /** Các phòng ban mình thấy được (sếp thấy mọi phòng để quản lí, kể cả phòng không phải thành viên). */
+    public List<DepartmentInfo> listDepartments() throws IOException, InterruptedException, TimeoutException {
+        Packet reply = request(new Packet(PacketType.DEPT_LIST), PacketType.DEPT_LIST);
+        List<DepartmentInfo> result = new ArrayList<>();
+        for (Packet item : reply.items) {
+            result.add(new DepartmentInfo(Long.parseLong(item.extra.get("dept")), item.text, item.extra.get("head"),
+                    Boolean.parseBoolean(item.extra.get("bossRoom")),
+                    Boolean.parseBoolean(item.extra.get("member")),
+                    Boolean.parseBoolean(item.extra.get("manageable"))));
+        }
+        return result;
+    }
+
+    public List<DepartmentMember> departmentMembers(long departmentId)
+            throws IOException, InterruptedException, TimeoutException {
+        List<DepartmentMember> result = new ArrayList<>();
+        for (Packet item : fetchMembers(departmentId)) {
+            result.add(new DepartmentMember(item.from, Role.valueOf(item.extra.get("role")),
+                    Boolean.parseBoolean(item.extra.get("online")), !item.extra.get("publicKey").isEmpty()));
+        }
+        return result;
+    }
+
+    /** Chỉ sếp: tạo phòng ban, {@code head} thành trưởng phòng. @return id phòng mới. */
+    public long createDepartment(String name, String head) throws IOException, InterruptedException, TimeoutException {
+        Packet p = new Packet(PacketType.DEPT_CREATE);
+        p.text = name;
+        p.to = head;
+        return Long.parseLong(request(p, PacketType.OK).extra.get("dept"));
+    }
+
+    /** Chỉ sếp: đổi trưởng phòng. */
+    public void setDepartmentHead(long departmentId, String head)
+            throws IOException, InterruptedException, TimeoutException {
+        request(departmentPacket(PacketType.DEPT_SET_HEAD, departmentId, head), PacketType.OK);
+    }
+
+    /** Sếp hoặc trưởng phòng đó. */
+    public void addDepartmentMember(long departmentId, String user)
+            throws IOException, InterruptedException, TimeoutException {
+        request(departmentPacket(PacketType.DEPT_ADD_MEMBER, departmentId, user), PacketType.OK);
+    }
+
+    /** Sếp hoặc trưởng phòng đó. */
+    public void removeDepartmentMember(long departmentId, String user)
+            throws IOException, InterruptedException, TimeoutException {
+        request(departmentPacket(PacketType.DEPT_REMOVE_MEMBER, departmentId, user), PacketType.OK);
+    }
+
+    /**
+     * Nhắn một câu cho cả phòng. Khóa AES của tin được bọc riêng cho từng thành viên nên server không đọc được.
+     * Người chưa đăng nhập lần nào thì chưa có khóa công khai, sẽ không đọc được tin này (xem
+     * {@link DepartmentSendResult#unreachable()}).
+     */
+    public DepartmentSendResult sendDepartmentMessage(long departmentId, String plainText)
+            throws IOException, InterruptedException, TimeoutException, CryptoException {
+        requireLoggedIn();
+        requireShortEnough(plainText);
+        for (int attempt = 1;; attempt++) {
+            Map<String, PublicKey> keys = new HashMap<>();
+            List<String> unreachable = new ArrayList<>();
+            for (Packet member : fetchMembers(departmentId)) {
+                String encoded = member.extra.get("publicKey");
+                if (encoded.isEmpty()) {
+                    unreachable.add(member.from);
+                    continue;
+                }
+                PublicKey known = publicKeyCache.get(member.from);
+                if (known == null) {
+                    known = CryptoUtil.decodePublicKey(encoded);
+                    publicKeyCache.put(member.from, known);
+                }
+                keys.put(member.from, known);
+            }
+            Packet p = departmentPacket(PacketType.SEND_DEPT_MESSAGE, departmentId, null);
+            MessageCrypto.encryptForDepartment(p, departmentId, plainText, keys, keyPair.getPrivate());
+            Packet reply = chatClient.sendAndWait(p, DEFAULT_TIMEOUT_MS);
+            if (reply.type == PacketType.OK) {
+                return new DepartmentSendResult(new DepartmentMessage(Long.parseLong(reply.extra.get("id")),
+                        departmentId, username, plainText, reply.timestamp), unreachable);
+            }
+            if (attempt == MAX_SEND_ATTEMPTS || !reply.extra.containsKey("staleMembers")) {
+                throw new IOException(reply.text != null ? reply.text : "Gửi tin thất bại");
+            }
+        }
+    }
+
+    /** Lịch sử phòng ban, gồm các tin gửi từ lúc mình là thành viên. */
+    public List<DepartmentMessage> getDepartmentHistory(long departmentId)
+            throws IOException, InterruptedException, TimeoutException {
+        Packet reply = request(departmentPacket(PacketType.GET_DEPT_HISTORY, departmentId, null),
+                PacketType.DEPT_HISTORY);
+        List<DepartmentMessage> result = new ArrayList<>();
+        for (Packet item : reply.items) {
+            try {
+                result.add(decryptDepartment(item));
+            } catch (CryptoException e) {
+                result.add(new DepartmentMessage(Long.parseLong(item.extra.get("id")), departmentId, item.from,
+                        "[Không giải mã được tin này]", item.timestamp));
+            }
+        }
+        return result;
+    }
+
+    /** Nơi nhận tin phòng ban server đẩy tới, kể cả tin gửi bù sau khi đăng nhập. */
+    public void onDepartmentMessage(Consumer<DepartmentMessage> listener) {
+        this.departmentMessageListener = listener;
+        flushPendingIncoming();
+    }
+
+    /** Báo khi phòng ban, thành viên, vai trò hoặc trạng thái online vừa đổi (chạy trên luồng nền). */
+    public void onDepartmentsChanged(Runnable listener) {
+        this.departmentsChangedListener = listener;
+    }
+
+    private void fireDepartmentsChanged() {
+        Runnable listener = departmentsChangedListener;
+        if (listener != null) {
+            listener.run();
+        }
+    }
+
+    private List<Packet> fetchMembers(long departmentId) throws IOException, InterruptedException, TimeoutException {
+        return request(departmentPacket(PacketType.DEPT_MEMBERS, departmentId, null), PacketType.DEPT_MEMBERS).items;
+    }
+
+    private static Packet departmentPacket(PacketType type, long departmentId, String to) {
+        Packet p = new Packet(type);
+        p.to = to;
+        p.extra.put("dept", String.valueOf(departmentId));
+        return p;
+    }
+
+    /** Gửi và chờ; phản hồi khác loại mong đợi thì ném lỗi kèm lý do server trả về. */
+    private Packet request(Packet p, PacketType expected) throws IOException, InterruptedException, TimeoutException {
+        requireLoggedIn();
+        Packet reply = chatClient.sendAndWait(p, DEFAULT_TIMEOUT_MS);
+        if (reply.type != expected) {
+            throw new IOException(reply.text != null ? reply.text : "Máy chủ trả lời không hợp lệ");
+        }
+        return reply;
+    }
+
+    private DepartmentMessage decryptDepartment(Packet item) throws CryptoException {
+        long departmentId = Long.parseLong(item.extra.get("dept"));
+        try {
+            String text = MessageCrypto.decryptFromDepartment(item, departmentId, keyPair.getPrivate(),
+                    publicKeyOf(item.from));
+            return new DepartmentMessage(Long.parseLong(item.extra.get("id")), departmentId, item.from, text,
+                    item.timestamp);
+        } catch (IOException | InterruptedException | TimeoutException e) {
+            throw new CryptoException("Không lấy được khóa công khai của " + item.from, e);
+        }
+    }
+
+    private static void requireShortEnough(String plainText) throws IOException {
+        if (plainText.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_PLAIN_BYTES) {
+            throw new IOException("Tin nhắn quá dài (tối đa khoảng " + MAX_PLAIN_BYTES / 1000 + " KB)");
+        }
+    }
+
     /** Chỉ HR_ADMIN: khóa/mở khóa {@code username}; nếu khóa, server kick ngay phiên đang mở của họ. */
     public void setUserLocked(String username, boolean locked)
             throws IOException, InterruptedException, TimeoutException {
@@ -271,9 +442,9 @@ public class ClientSession {
         flushPendingIncoming();
     }
 
-    private void onIncomingMessagePush(Packet p) {
+    private void enqueuePush(List<Packet> queue, Packet p) {
         synchronized (deliveryLock) {
-            pendingIncoming.add(p); // luôn xếp hàng rồi mới phát, để giữ đúng thứ tự với tin đang chờ
+            queue.add(p); // luôn xếp hàng rồi mới phát, để giữ đúng thứ tự với tin đang chờ
             deliverPendingLocked();
         }
     }
@@ -294,14 +465,22 @@ public class ClientSession {
 
     /** Gọi khi đã giữ {@link #deliveryLock}: nếu phiên sẵn sàng thì giải mã và đưa từng tin lên listener theo thứ tự. */
     private void deliverPendingLocked() {
-        Consumer<ChatMessage> listener = incomingMessageListener;
+        drainLocked(pendingIncoming, incomingMessageListener, this::decrypt);
+        drainLocked(pendingDepartment, departmentMessageListener, this::decryptDepartment);
+    }
+
+    private interface Decryptor<T> {
+        T decrypt(Packet p) throws CryptoException;
+    }
+
+    private <T> void drainLocked(List<Packet> queue, Consumer<T> listener, Decryptor<T> decryptor) {
         if (listener == null || !isLoggedIn()) {
             return;
         }
-        while (!pendingIncoming.isEmpty()) {
-            Packet p = pendingIncoming.remove(0);
+        while (!queue.isEmpty()) {
+            Packet p = queue.remove(0);
             try {
-                listener.accept(decrypt(p));
+                listener.accept(decryptor.decrypt(p));
             } catch (CryptoException e) {
                 // tin không giải mã được (sai chữ ký / dữ liệu hỏng): bỏ qua, không đưa lên giao diện
             }
@@ -346,6 +525,25 @@ public class ClientSession {
 
     /** Một tin đã giải mã xong, dùng để hiển thị trên giao diện. */
     public record ChatMessage(String from, String to, String text, long timestamp) {
+    }
+
+    /**
+     * @param member     mình có trong phòng (đọc/nhắn được) hay không.
+     * @param manageable mình được thêm/xóa thành viên phòng này hay không.
+     */
+    public record DepartmentInfo(long id, String name, String head, boolean bossRoom, boolean member,
+            boolean manageable) {
+    }
+
+    /** @param hasKey false = chưa đăng nhập lần nào nên chưa nhận được tin mã hóa. */
+    public record DepartmentMember(String username, Role role, boolean online, boolean hasKey) {
+    }
+
+    /** Một tin phòng ban đã giải mã; {@code id} tăng dần theo thứ tự gửi. */
+    public record DepartmentMessage(long id, long departmentId, String from, String text, long timestamp) {
+    }
+
+    public record DepartmentSendResult(DepartmentMessage message, List<String> unreachable) {
     }
 
     /** Thông tin một user, dùng để hiển thị trong {@code AdminFrame}. */

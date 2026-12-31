@@ -33,11 +33,13 @@
                   <Group type="102" attributes="0">
                       <Component id="jLabel1" min="-2" max="-2" attributes="0"/>
                       <EmptySpace max="-2" attributes="0"/>
-                      <Component id="txtNguoiNhan" min="-2" max="-2" attributes="0"/>
+                      <Component id="txtNguoiNhan" pref="160" max="32767" attributes="0"/>
                       <EmptySpace max="-2" attributes="0"/>
                       <Component id="btnXemLichSu" min="-2" max="-2" attributes="0"/>
                       <EmptySpace max="-2" attributes="0"/>
                       <Component id="btnFingerprint" min="-2" max="-2" attributes="0"/>
+                      <EmptySpace max="-2" attributes="0"/>
+                      <Component id="btnPhongBan" min="-2" max="-2" attributes="0"/>
                       <EmptySpace max="32767" attributes="0"/>
                       <Component id="btnDangXuat" min="-2" max="-2" attributes="0"/>
                   </Group>
@@ -63,6 +65,7 @@
                   <Component id="txtNguoiNhan" min="-2" max="-2" attributes="0"/>
                   <Component id="btnXemLichSu" min="-2" max="-2" attributes="0"/>
                   <Component id="btnFingerprint" min="-2" max="-2" attributes="0"/>
+                  <Component id="btnPhongBan" min="-2" max="-2" attributes="0"/>
                   <Component id="btnDangXuat" min="-2" max="-2" attributes="0"/>
               </Group>
               <EmptySpace max="-2" attributes="0"/>
@@ -102,6 +105,14 @@
       </Properties>
       <Events>
         <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameterTypes="java.awt.event.ActionEvent" handler="btnFingerprintActionPerformed"/>
+      </Events>
+    </Component>
+    <Component class="javax.swing.JButton" name="btnPhongBan">
+      <Properties>
+        <Property name="text" type="java.lang.String" value="Phòng ban"/>
+      </Properties>
+      <Events>
+        <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameterTypes="java.awt.event.ActionEvent" handler="btnPhongBanActionPerformed"/>
       </Events>
     </Component>
     <Component class="javax.swing.JButton" name="btnDangXuat">
