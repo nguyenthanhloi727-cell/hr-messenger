@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 
@@ -42,6 +43,7 @@ public class ClientSession {
     private volatile Consumer<ChatMessage> incomingMessageListener;
     private volatile Consumer<DepartmentMessage> departmentMessageListener;
     private volatile Runnable departmentsChangedListener;
+    private final List<Runnable> usersChangedListeners = new CopyOnWriteArrayList<>();
 
     /**
      * Tin server đẩy tới trước khi phiên sẵn sàng nhận (chưa đăng nhập xong hoặc giao diện chưa đăng ký
@@ -56,8 +58,8 @@ public class ClientSession {
         this.keyStoreManager = keyStoreManager;
         this.chatClient.onPush(PacketType.INCOMING_MESSAGE, p -> enqueuePush(pendingIncoming, p));
         this.chatClient.onPush(PacketType.INCOMING_DEPT_MESSAGE, p -> enqueuePush(pendingDepartment, p));
-        this.chatClient.onPush(PacketType.DEPT_CHANGED, p -> fireDepartmentsChanged());
-        this.chatClient.onPush(PacketType.USER_STATUS, p -> fireDepartmentsChanged());
+        this.chatClient.onPush(PacketType.DEPT_CHANGED, p -> fireUsersChanged());
+        this.chatClient.onPush(PacketType.USER_STATUS, p -> fireUsersChanged());
     }
 
     public boolean isLoggedIn() {
@@ -218,7 +220,7 @@ public class ClientSession {
         return result;
     }
 
-    /** Chỉ HR_ADMIN: toàn bộ user kèm vai trò, trạng thái online, trạng thái khóa. */
+    /** Toàn bộ user kèm vai trò, trạng thái online, trạng thái khóa. */
     public List<UserInfo> listUsers() throws IOException, InterruptedException, TimeoutException {
         requireLoggedIn();
         Packet reply = chatClient.sendAndWait(new Packet(PacketType.USER_LIST), DEFAULT_TIMEOUT_MS);
@@ -351,6 +353,16 @@ public class ClientSession {
         this.departmentsChangedListener = listener;
     }
 
+    /** Báo khi có người online/offline, bị khóa/mở khóa hoặc đổi vai trò (chạy trên luồng nền). */
+    public void onUsersChanged(Runnable listener) {
+        usersChangedListeners.add(listener);
+    }
+
+    private void fireUsersChanged() {
+        usersChangedListeners.forEach(Runnable::run);
+        fireDepartmentsChanged();
+    }
+
     private void fireDepartmentsChanged() {
         Runnable listener = departmentsChangedListener;
         if (listener != null) {
@@ -421,6 +433,15 @@ public class ClientSession {
         if (reply.type != PacketType.OK) {
             throw new IOException(reply.text != null ? reply.text : "Đổi vai trò thất bại");
         }
+    }
+
+    /** Chỉ HR_ADMIN / HR_BOSS: nhật ký quản trị, mới nhất trước. */
+    public List<AuditRecord> auditLog() throws IOException, InterruptedException, TimeoutException {
+        List<AuditRecord> result = new ArrayList<>();
+        for (Packet item : request(new Packet(PacketType.ADMIN_AUDIT_LOG), PacketType.ADMIN_AUDIT_LOG).items) {
+            result.add(new AuditRecord(item.from, item.text, item.to, item.timestamp));
+        }
+        return result;
     }
 
     /** Fingerprint (SHA-256) khóa công khai của chính mình, để hiển thị cho người đối thoại đối chiếu. */
@@ -546,7 +567,11 @@ public class ClientSession {
     public record DepartmentSendResult(DepartmentMessage message, List<String> unreachable) {
     }
 
-    /** Thông tin một user, dùng để hiển thị trong {@code AdminFrame}. */
+    /** Thông tin một user, dùng để hiển thị trong {@code ChatFrame} và {@code AdminFrame}. */
     public record UserInfo(String username, Role role, boolean online, boolean locked) {
+    }
+
+    /** Một dòng nhật ký quản trị: {@code actor} đã làm {@code action} với {@code target}. */
+    public record AuditRecord(String actor, String action, String target, long timestamp) {
     }
 }

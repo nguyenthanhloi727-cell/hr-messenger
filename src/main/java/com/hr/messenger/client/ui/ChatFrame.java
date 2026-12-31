@@ -2,17 +2,23 @@ package com.hr.messenger.client.ui;
 
 import com.hr.messenger.client.ClientSession;
 import com.hr.messenger.client.ClientSession.ChatMessage;
+import com.hr.messenger.client.ClientSession.UserInfo;
 
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 
 /**
- * Màn hình chat chính (JFrame Form của NetBeans): gửi/nhận tin với một người, xem lại lịch sử.
+ * Màn hình chat chính (JFrame Form của NetBeans): bấm chọn một người trong danh sách (có trạng thái online)
+ * để xem lịch sử và gửi/nhận tin với họ.
  *
  * <p>Phần {@code initComponents} do NetBeans GUI builder sinh ra, không sửa tay. Logic chỉ gọi
  * {@link ClientSession} (đã lo mã hóa/giải mã) — không đụng socket hay mã hóa ở lớp giao diện
@@ -28,6 +34,12 @@ public class ChatFrame extends javax.swing.JFrame {
     private final ClientSession session;
     private final Runnable onLogout;
     private final Runnable onPhongBan;
+    /** Những người vừa nhắn mà mình chưa mở cuộc trò chuyện (chỉ dùng trên Event Dispatch Thread). */
+    private final Set<String> coTinMoi = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    /** Đang nạp lại danh sách bằng code: bỏ qua sự kiện chọn dòng do việc nạp gây ra. */
+    private boolean dangNapDanhSach;
+    /** Lần tải lịch sử mới nhất; kết quả của lần cũ hơn (đã bấm sang người khác) bị bỏ. */
+    private TaiLichSuWorker lanTaiMoiNhat;
 
     /**
      * @param session  phiên đã đăng nhập, dùng để gửi/nhận và lấy lịch sử.
@@ -41,9 +53,64 @@ public class ChatFrame extends javax.swing.JFrame {
         this.onPhongBan = onPhongBan;
         initComponents();
         setTitle("Trò chuyện - " + session.getUsername() + " (" + session.getRole() + ")");
+        setMinimumSize(getSize()); // nhỏ hơn thì ô "Người nhận" bị co mất, dễ gửi nhầm người
         setLocationRelativeTo(null);
+        lstNguoiDung.setCellRenderer(new NguoiDungRenderer());
         session.onIncomingMessage(this::onIncomingMessage);
         session.onDisconnected(this::onMatKetNoi);
+        session.onUsersChanged(() -> SwingUtilities.invokeLater(this::taiDanhSachNguoiDung));
+        taiDanhSachNguoiDung();
+    }
+
+    private void taiDanhSachNguoiDung() {
+        new TaiNguoiDungWorker().execute();
+    }
+
+    /** Đưa danh sách lên màn hình: người online trước, rồi theo tên; giữ nguyên người đang chọn. */
+    private void hienDanhSach(List<UserInfo> tatCa) {
+        UserInfo[] nguoiKhac = tatCa.stream()
+                .filter(u -> !u.username().equalsIgnoreCase(session.getUsername()))
+                .sorted(Comparator.comparing(UserInfo::online).reversed()
+                        .thenComparing(UserInfo::username, String.CASE_INSENSITIVE_ORDER))
+                .toArray(UserInfo[]::new);
+        dangNapDanhSach = true;
+        lstNguoiDung.setListData(nguoiKhac);
+        dangNapDanhSach = false;
+        chonTrongDanhSach(txtNguoiNhan.getText());
+    }
+
+    private void chonTrongDanhSach(String ten) {
+        dangNapDanhSach = true;
+        for (int i = 0; i < lstNguoiDung.getModel().getSize(); i++) {
+            if (lstNguoiDung.getModel().getElementAt(i).username().equalsIgnoreCase(ten)) {
+                lstNguoiDung.setSelectedIndex(i);
+            }
+        }
+        dangNapDanhSach = false;
+    }
+
+    /** Mở cuộc trò chuyện với {@code ten} và tải lịch sử. */
+    private void moCuocTroChuyen(String ten) {
+        txtNguoiNhan.setText(ten);
+        coTinMoi.remove(ten);
+        lstNguoiDung.repaint();
+        txtLichSu.setText("");
+        taiLichSu();
+    }
+
+    private void taiLichSu() {
+        lblStatus.setForeground(new java.awt.Color(0, 0, 0));
+        lblStatus.setText("Đang tải lịch sử...");
+        lanTaiMoiNhat = new TaiLichSuWorker(txtNguoiNhan.getText());
+        lanTaiMoiNhat.execute();
+    }
+
+    /** Thêm một tin vào cuộc đang mở; nếu lịch sử đang tải dở thì tải lại để kết quả không ghi đè mất tin này. */
+    private void themTin(ChatMessage msg) {
+        appendDong(msg);
+        if (lanTaiMoiNhat != null) {
+            taiLichSu();
+        }
     }
 
     /**
@@ -71,15 +138,18 @@ public class ChatFrame extends javax.swing.JFrame {
             String currentPeer = txtNguoiNhan.getText().trim();
             if (currentPeer.isEmpty() && !msg.from().equalsIgnoreCase(session.getUsername())) {
                 // Chưa mở cuộc trò chuyện nào (vừa đăng nhập lại): tự mở cuộc của người gửi để tin gửi bù hiện ngay.
-                txtNguoiNhan.setText(msg.from());
-                currentPeer = msg.from();
+                moCuocTroChuyen(msg.from()); // lịch sử tải về đã gồm tin này
+                chonTrongDanhSach(msg.from());
+                return;
             }
             if (currentPeer.equalsIgnoreCase(msg.from()) || currentPeer.equalsIgnoreCase(msg.to())) {
-                appendDong(msg);
+                themTin(msg);
             } else if (!msg.from().equalsIgnoreCase(session.getUsername())) {
-                // Không phải cuộc trò chuyện đang mở (thường là tin gửi bù lúc mình offline) — báo để bấm "Xem lịch sử".
+                // Không phải cuộc trò chuyện đang mở (thường là tin gửi bù lúc mình offline) — báo để bấm tên người gửi.
+                coTinMoi.add(msg.from());
+                lstNguoiDung.repaint();
                 lblStatus.setForeground(new java.awt.Color(0, 0, 150));
-                lblStatus.setText("Có tin mới từ " + msg.from() + " — bấm Xem lịch sử để xem.");
+                lblStatus.setText("Có tin mới từ " + msg.from() + " — bấm tên người đó để xem.");
             }
         });
     }
@@ -101,6 +171,8 @@ public class ChatFrame extends javax.swing.JFrame {
     private javax.swing.JLabel jLabel2;
     private javax.swing.JLabel lblStatus;
     private javax.swing.JScrollPane jScrollPane1;
+    private javax.swing.JScrollPane jScrollPane2;
+    private javax.swing.JList<UserInfo> lstNguoiDung;
     private javax.swing.JTextArea txtLichSu;
     private javax.swing.JTextField txtNguoiNhan;
     private javax.swing.JTextField txtNoiDung;
@@ -113,6 +185,8 @@ public class ChatFrame extends javax.swing.JFrame {
     // <editor-fold defaultstate="collapsed" desc="Generated Code">//GEN-BEGIN:initComponents
     private void initComponents() {
 
+        jScrollPane2 = new javax.swing.JScrollPane();
+        lstNguoiDung = new javax.swing.JList<>();
         jLabel1 = new javax.swing.JLabel();
         txtNguoiNhan = new javax.swing.JTextField();
         btnXemLichSu = new javax.swing.JButton();
@@ -129,7 +203,17 @@ public class ChatFrame extends javax.swing.JFrame {
         setDefaultCloseOperation(javax.swing.WindowConstants.DISPOSE_ON_CLOSE);
         setTitle("Trò chuyện - HR Messenger");
 
+        lstNguoiDung.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+        lstNguoiDung.addListSelectionListener(new javax.swing.event.ListSelectionListener() {
+            public void valueChanged(javax.swing.event.ListSelectionEvent evt) {
+                lstNguoiDungValueChanged(evt);
+            }
+        });
+        jScrollPane2.setViewportView(lstNguoiDung);
+
         jLabel1.setText("Người nhận:");
+
+        txtNguoiNhan.setEditable(false);
 
         btnXemLichSu.setText("Xem lịch sử");
         btnXemLichSu.addActionListener(new java.awt.event.ActionListener() {
@@ -190,6 +274,8 @@ public class ChatFrame extends javax.swing.JFrame {
             layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
             .addGroup(layout.createSequentialGroup()
                 .addContainerGap()
+                .addComponent(jScrollPane2, javax.swing.GroupLayout.PREFERRED_SIZE, 210, javax.swing.GroupLayout.PREFERRED_SIZE)
+                .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
                 .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
                     .addComponent(jScrollPane1)
                     .addGroup(layout.createSequentialGroup()
@@ -217,39 +303,47 @@ public class ChatFrame extends javax.swing.JFrame {
             layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
             .addGroup(layout.createSequentialGroup()
                 .addContainerGap()
-                .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
-                    .addComponent(jLabel1)
-                    .addComponent(txtNguoiNhan, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
-                    .addComponent(btnXemLichSu)
-                    .addComponent(btnFingerprint)
-                    .addComponent(btnPhongBan)
-                    .addComponent(btnDangXuat))
-                .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                .addComponent(jScrollPane1, javax.swing.GroupLayout.DEFAULT_SIZE, 260, Short.MAX_VALUE)
-                .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
-                    .addComponent(jLabel2)
-                    .addComponent(txtNoiDung, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
-                    .addComponent(btnGui))
-                .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                .addComponent(lblStatus)
+                .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
+                    .addComponent(jScrollPane2)
+                    .addGroup(layout.createSequentialGroup()
+                        .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
+                            .addComponent(jLabel1)
+                            .addComponent(txtNguoiNhan, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
+                            .addComponent(btnXemLichSu)
+                            .addComponent(btnFingerprint)
+                            .addComponent(btnPhongBan)
+                            .addComponent(btnDangXuat))
+                        .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
+                        .addComponent(jScrollPane1, javax.swing.GroupLayout.DEFAULT_SIZE, 260, Short.MAX_VALUE)
+                        .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
+                        .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
+                            .addComponent(jLabel2)
+                            .addComponent(txtNoiDung, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
+                            .addComponent(btnGui))
+                        .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
+                        .addComponent(lblStatus)))
                 .addContainerGap())
         );
 
         pack();
     }// </editor-fold>//GEN-END:initComponents
 
+    private void lstNguoiDungValueChanged(javax.swing.event.ListSelectionEvent evt) {//GEN-FIRST:event_lstNguoiDungValueChanged
+        UserInfo chon = lstNguoiDung.getSelectedValue();
+        if (dangNapDanhSach || evt.getValueIsAdjusting() || chon == null) {
+            return;
+        }
+        moCuocTroChuyen(chon.username());
+    }//GEN-LAST:event_lstNguoiDungValueChanged
+
     private void btnXemLichSuActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnXemLichSuActionPerformed
         String nguoiNhan = txtNguoiNhan.getText().trim();
         if (nguoiNhan.isEmpty()) {
             lblStatus.setForeground(new java.awt.Color(178, 34, 34));
-            lblStatus.setText("Nhập tên người cần xem lịch sử.");
+            lblStatus.setText("Chọn một người trong danh sách để xem lịch sử.");
             return;
         }
-        btnXemLichSu.setEnabled(false);
-        lblStatus.setForeground(new java.awt.Color(0, 0, 0));
-        lblStatus.setText("Đang tải lịch sử...");
-        new TaiLichSuWorker(nguoiNhan).execute();
+        taiLichSu();
     }//GEN-LAST:event_btnXemLichSuActionPerformed
 
     private void btnGuiActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnGuiActionPerformed
@@ -257,7 +351,7 @@ public class ChatFrame extends javax.swing.JFrame {
         String noiDung = txtNoiDung.getText();
         if (nguoiNhan.isEmpty() || noiDung.isBlank()) {
             lblStatus.setForeground(new java.awt.Color(178, 34, 34));
-            lblStatus.setText("Nhập người nhận và nội dung tin.");
+            lblStatus.setText("Chọn người nhận trong danh sách và nhập nội dung tin.");
             return;
         }
         btnGui.setEnabled(false);
@@ -270,7 +364,7 @@ public class ChatFrame extends javax.swing.JFrame {
         String nguoiNhan = txtNguoiNhan.getText().trim();
         if (nguoiNhan.isEmpty()) {
             lblStatus.setForeground(new java.awt.Color(178, 34, 34));
-            lblStatus.setText("Nhập tên người cần xem fingerprint.");
+            lblStatus.setText("Chọn một người trong danh sách để xem fingerprint.");
             return;
         }
         btnFingerprint.setEnabled(false);
@@ -288,6 +382,75 @@ public class ChatFrame extends javax.swing.JFrame {
         new DangXuatWorker().execute();
     }//GEN-LAST:event_btnDangXuatActionPerformed
 
+    /** Một dòng trong danh sách: chấm xanh = online, xám = offline, in đậm = có tin chưa xem. */
+    private class NguoiDungRenderer extends DefaultListCellRenderer {
+        @Override
+        public java.awt.Component getListCellRendererComponent(javax.swing.JList<?> list, Object value, int index,
+                boolean selected, boolean focus) {
+            UserInfo u = (UserInfo) value;
+            boolean tinMoi = coTinMoi.contains(u.username());
+            String vaiTro = switch (u.role()) {
+                case HR_BOSS -> " (sếp)";
+                case HR_ADMIN -> " (admin)";
+                case HR_MANAGER -> " (quản lí)";
+                case HR_STAFF -> "";
+            };
+            super.getListCellRendererComponent(list, u.username() + vaiTro
+                    + (u.locked() ? " - đã khóa" : "") + (tinMoi ? " - tin mới" : ""), index, selected, focus);
+            // Chấm vẽ bằng icon để dòng đang chọn vẫn thấy được online hay không.
+            setIcon(new ChamTrangThai(u.online() ? new java.awt.Color(0, 150, 0) : java.awt.Color.GRAY));
+            if (!selected && !u.online()) {
+                setForeground(java.awt.Color.GRAY);
+            }
+            setFont(list.getFont().deriveFont(tinMoi ? java.awt.Font.BOLD : java.awt.Font.PLAIN));
+            setToolTipText(u.online() ? "Đang online" : "Offline");
+            return this;
+        }
+    }
+
+    private record ChamTrangThai(java.awt.Color mau) implements javax.swing.Icon {
+        @Override
+        public int getIconWidth() {
+            return 10;
+        }
+
+        @Override
+        public int getIconHeight() {
+            return 10;
+        }
+
+        @Override
+        public void paintIcon(java.awt.Component c, java.awt.Graphics g, int x, int y) {
+            java.awt.Graphics2D g2 = (java.awt.Graphics2D) g.create();
+            g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(mau);
+            g2.fillOval(x, y, 10, 10);
+            g2.dispose();
+        }
+    }
+
+    /** Tải danh sách người dùng trên luồng nền, tránh treo UI. */
+    private class TaiNguoiDungWorker extends SwingWorker<List<UserInfo>, Void> {
+        @Override
+        protected List<UserInfo> doInBackground() throws Exception {
+            return session.listUsers();
+        }
+
+        @Override
+        protected void done() {
+            if (!session.isLoggedIn()) {
+                return; // vừa đăng xuất
+            }
+            try {
+                hienDanhSach(get());
+            } catch (Exception e) {
+                Throwable cause = e.getCause() != null ? e.getCause() : e;
+                lblStatus.setForeground(new java.awt.Color(178, 34, 34));
+                lblStatus.setText("Lỗi tải danh sách người dùng: " + cause.getMessage());
+            }
+        }
+    }
+
     /** Tải lịch sử trò chuyện với một người trên luồng nền, tránh treo UI. */
     private class TaiLichSuWorker extends SwingWorker<List<ChatMessage>, Void> {
         private final String nguoiNhan;
@@ -303,7 +466,10 @@ public class ChatFrame extends javax.swing.JFrame {
 
         @Override
         protected void done() {
-            btnXemLichSu.setEnabled(true);
+            if (lanTaiMoiNhat != this) {
+                return; // đã bấm sang người khác hoặc đã tải lại
+            }
+            lanTaiMoiNhat = null;
             try {
                 List<ChatMessage> lichSu = get();
                 txtLichSu.setText("");
@@ -341,8 +507,10 @@ public class ChatFrame extends javax.swing.JFrame {
             btnGui.setEnabled(true);
             try {
                 get();
-                appendDong(new ChatMessage(session.getUsername(), nguoiNhan, noiDung,
-                        System.currentTimeMillis()));
+                if (txtNguoiNhan.getText().equalsIgnoreCase(nguoiNhan)) { // chưa bấm sang người khác lúc đang gửi
+                    themTin(new ChatMessage(session.getUsername(), nguoiNhan, noiDung,
+                            System.currentTimeMillis()));
+                }
                 txtNoiDung.setText("");
                 lblStatus.setForeground(new java.awt.Color(0, 100, 0));
                 lblStatus.setText("Đã gửi.");

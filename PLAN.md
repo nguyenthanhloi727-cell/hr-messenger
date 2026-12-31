@@ -96,6 +96,7 @@ Server chỉ thấy bản mã nên không đọc được nội dung tin nhắn.
 | Thêm/xóa nhân viên của phòng | ✘ | phòng mình | ✘ | mọi phòng |
 | Tạo phòng ban (không giới hạn), đổi trưởng phòng, chỉ định quản lí | ✘ | ✘ | ✘ | ✔ |
 | Khóa/mở khóa tài khoản, đổi vai trò | ✘ | ✘ | ✔ (trừ sếp; không đụng vai trò quản lí) | ✔ |
+| Xem nhật ký quản trị | ✘ | ✘ | ✔ | ✔ |
 
 - **Sếp** (`HR_BOSS`) tạo sẵn lúc khởi động từ `HR_BOSS_USERNAME` (mặc định `sep`) / `HR_BOSS_PASSWORD`. Không ai gán được vai trò này, khóa hay đổi vai trò tài khoản sếp.
 - **Trưởng phòng = quản lí:** được sếp chọn làm trưởng phòng thì tự thành `HR_MANAGER`; bị thay thì về `HR_STAFF` và ở lại phòng.
@@ -105,6 +106,7 @@ Server chỉ thấy bản mã nên không đọc được nội dung tin nhắn.
 - Lịch sử chỉ trả cuộc trò chuyện của chính người đăng nhập.
 - Admin được tạo sẵn lúc khởi động server. **Mật khẩu admin không viết cứng trong code**: lấy từ biến môi trường hoặc file cấu hình không commit.
 - Khóa tài khoản thì **kick luôn phiên đang mở**.
+- **Nhật ký quản trị (HR-26):** server ghi mỗi thao tác khóa/mở khóa, đổi vai trò và quản lí phòng ban đã làm xong (ai, việc gì, với ai, lúc nào). Thao tác bị từ chối hoặc không đổi gì thì không ghi. Ứng dụng không có chức năng sửa/xóa nhật ký; ghi lỗi thì server chỉ cảnh báo ở console, thao tác vẫn có hiệu lực.
 
 ## 7. Giao thức
 
@@ -121,7 +123,9 @@ Mỗi gói có `requestId` để ghép gói trả lời với đúng yêu cầu,
 | GET_HISTORY / HISTORY | C↔S | Lịch sử, 50 tin một lần |
 | ONLINE_LIST | C↔S | Danh sách người đang online |
 | USER_STATUS | S→C | Báo người khác online/offline |
+| USER_LIST | C↔S | Mọi người dùng kèm vai trò, online, khóa (danh sách bấm chọn ở màn chat) |
 | ADMIN_LOCK_USER / ADMIN_SET_ROLE | C→S | Quản trị |
+| ADMIN_AUDIT_LOG | C↔S | Nhật ký quản trị, 200 dòng mới nhất; chỉ admin và sếp |
 | DEPT_LIST / DEPT_MEMBERS | C↔S | Phòng mình thấy được / thành viên kèm khóa công khai |
 | DEPT_CREATE / DEPT_SET_HEAD | C→S | Chỉ sếp: tạo phòng, đổi trưởng phòng |
 | DEPT_ADD_MEMBER / DEPT_REMOVE_MEMBER | C→S | Sếp hoặc trưởng phòng đó |
@@ -173,6 +177,8 @@ Kiểu dữ liệu gợi ý: `NVARCHAR` cho chuỗi tiếng Việt, `DATETIME2` 
 **messages**: id, người gửi, người nhận, nội dung (bản mã), (các khóa bọc nếu E2E), chữ ký, thời gian, cờ `delivered`.
 
 **departments / department_members / department_messages / department_message_keys** (HR-24): phòng ban, thành viên (khóa chính là username nên mỗi người một phòng), bản mã của tin, và khóa bọc + cờ `delivered` cho từng người nhận. CSDL đã có từ trước chỉ cần chạy lại `schema.sql`.
+
+**admin_audit** (HR-26): người làm, việc, đối tượng, thời gian. Cũng cần chạy lại `schema.sql` để có bảng này.
 
 ## 10. Kiểm thử và báo cáo
 

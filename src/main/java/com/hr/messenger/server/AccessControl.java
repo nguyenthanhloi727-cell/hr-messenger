@@ -19,7 +19,7 @@ public final class AccessControl {
     private static final Set<PacketType> BOSS_ONLY = EnumSet.of(
             PacketType.DEPT_CREATE, PacketType.DEPT_SET_HEAD);
     private static final Set<PacketType> ADMIN_ONLY = EnumSet.of(
-            PacketType.ADMIN_LOCK_USER, PacketType.ADMIN_SET_ROLE);
+            PacketType.ADMIN_LOCK_USER, PacketType.ADMIN_SET_ROLE, PacketType.ADMIN_AUDIT_LOG);
 
     private AccessControl() {
     }

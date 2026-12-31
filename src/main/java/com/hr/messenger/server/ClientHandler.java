@@ -19,6 +19,7 @@ import java.util.Map;
 public class ClientHandler implements Runnable {
     private static final int MAX_BODY = 20_000; // giới hạn kích thước bản mã
     private static final int HISTORY_LIMIT = 200;
+    private static final int AUDIT_LIMIT = 200;
     /**
      * Client gửi PING mỗi 15-30 giây; nếu quá thời gian này không nhận được gói nào
      * (kể cả PING) thì coi như mất kết nối, đóng socket và đặt offline.
@@ -107,6 +108,7 @@ public class ClientHandler implements Runnable {
             case USER_LIST -> onUserList(p);
             case ADMIN_LOCK_USER -> onAdminLockUser(p);
             case ADMIN_SET_ROLE -> onAdminSetRole(p);
+            case ADMIN_AUDIT_LOG -> onAdminAuditLog(p);
             case DEPT_LIST, DEPT_MEMBERS, DEPT_CREATE, DEPT_SET_HEAD, DEPT_ADD_MEMBER, DEPT_REMOVE_MEMBER,
                     SEND_DEPT_MESSAGE, GET_DEPT_HISTORY -> onDepartment(p);
             default -> reply(p, Packet.error("Loại gói không hỗ trợ"));
@@ -267,10 +269,16 @@ public class ClientHandler implements Runnable {
             reply(p, Packet.error("Không thể khóa tài khoản sếp"));
             return;
         }
+        boolean changed = target.isLocked() != locked;
         target.setLocked(locked);
         server.users().update(target);
         if (locked) {
             server.kick(target.getUsername());
+        }
+        if (changed) {
+            audit(locked ? "Khóa tài khoản" : "Mở khóa tài khoản", target.getUsername());
+            // Để danh sách người dùng của mọi người cập nhật ngay, kể cả khi người bị khóa đang offline.
+            broadcastUserStatus(target.getUsername(), false);
         }
         reply(p, Packet.ok(locked ? "Đã khóa " + target.getUsername() : "Đã mở khóa " + target.getUsername()));
     }
@@ -289,14 +297,55 @@ public class ClientHandler implements Runnable {
             reply(p, Packet.error("Vai trò không hợp lệ"));
             return;
         }
+        Role before = target.getRole();
         try {
             server.departments().changeRole(user, target, role);
         } catch (DepartmentService.DepartmentException e) {
             reply(p, Packet.error(e.getMessage()));
             return;
         }
+        if (before != role) {
+            audit("Đổi vai trò " + before + " → " + role, target.getUsername());
+        }
         reply(p, Packet.ok("Đã đổi vai trò " + target.getUsername() + " thành " + role));
         server.broadcast(new Packet(PacketType.DEPT_CHANGED)); // phòng của sếp gồm mọi quản lí
+    }
+
+    private void onAdminAuditLog(Packet p) {
+        Packet r = new Packet(PacketType.ADMIN_AUDIT_LOG);
+        for (AuditEntry e : server.audit().recent(AUDIT_LIMIT)) {
+            Packet item = new Packet();
+            item.from = e.actor();
+            item.to = e.target();
+            item.text = e.action();
+            item.timestamp = e.timestamp();
+            r.items.add(item);
+        }
+        reply(p, r);
+    }
+
+    /**
+     * Ghi nhật ký cho một thao tác quản trị ĐÃ làm xong. Ghi lỗi thì chỉ cảnh báo ở server: trả ERROR lúc này
+     * sẽ làm người dùng tưởng thao tác chưa có hiệu lực.
+     */
+    private void audit(String action, String target) {
+        try {
+            server.audit().save(new AuditEntry(user.getUsername(), action, target, System.currentTimeMillis()));
+        } catch (RuntimeException e) {
+            ChatServer.log("CẢNH BÁO: không ghi được nhật ký quản trị (" + user.getUsername() + ", " + action + ", "
+                    + target + "); đã chạy lại schema.sql chưa?");
+        }
+    }
+
+    private String departmentName(long id) {
+        Department d = server.departments().dao().findById(id);
+        return d == null ? "?" : d.name();
+    }
+
+    /** Tên chuẩn trong CSDL (client có thể gõ khác hoa/thường hoặc thừa khoảng trắng). */
+    private String canonicalName(String typed) {
+        UserAccount u = server.users().findByUsername(typed.strip());
+        return u == null ? typed.strip() : u.getUsername();
     }
 
     // ------------------------------------------------------------------ phòng ban
@@ -311,18 +360,26 @@ public class ClientHandler implements Runnable {
                 case GET_DEPT_HISTORY -> onGetDeptHistory(p);
                 case DEPT_CREATE -> {
                     Department d = depts.create(user, p.text, p.to);
+                    audit("Tạo phòng " + d.name() + ", chỉ định trưởng phòng", d.head());
                     deptChanged(p, "Đã tạo phòng " + d.name(), d.id());
                 }
                 case DEPT_SET_HEAD -> {
+                    Department before = depts.dao().findById(deptId(p));
                     depts.setHead(user, deptId(p), p.to);
+                    audit("Chỉ định trưởng phòng " + before.name(), canonicalName(p.to));
+                    if (before.head() != null) {
+                        audit("Thôi trưởng phòng " + before.name() + ", về nhân viên", before.head());
+                    }
                     deptChanged(p, "Đã đổi trưởng phòng", deptId(p));
                 }
                 case DEPT_ADD_MEMBER -> {
                     depts.addMember(user, deptId(p), p.to);
+                    audit("Thêm vào phòng " + departmentName(deptId(p)), canonicalName(p.to));
                     deptChanged(p, "Đã thêm " + p.to, deptId(p));
                 }
                 case DEPT_REMOVE_MEMBER -> {
                     depts.removeMember(user, deptId(p), p.to);
+                    audit("Xóa khỏi phòng " + departmentName(deptId(p)), canonicalName(p.to));
                     deptChanged(p, "Đã xóa " + p.to + " khỏi phòng", deptId(p));
                 }
                 default -> throw new IllegalStateException("Gói không thuộc nhóm phòng ban: " + p.type);

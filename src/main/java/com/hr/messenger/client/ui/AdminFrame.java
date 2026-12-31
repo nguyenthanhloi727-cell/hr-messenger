@@ -1,9 +1,13 @@
 package com.hr.messenger.client.ui;
 
 import com.hr.messenger.client.ClientSession;
+import com.hr.messenger.client.ClientSession.AuditRecord;
 import com.hr.messenger.client.ClientSession.UserInfo;
 import com.hr.messenger.common.Role;
 
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
@@ -11,7 +15,7 @@ import javax.swing.SwingWorker;
 
 /**
  * Màn hình quản trị (JFrame Form của NetBeans): danh sách user kèm trạng thái online/khóa,
- * khóa/mở khóa tài khoản, đổi vai trò.
+ * khóa/mở khóa tài khoản, đổi vai trò, và nhật ký các thao tác quản trị (ai làm gì với ai, lúc nào).
  *
  * <p>Phần {@code initComponents} do NetBeans GUI builder sinh ra, không sửa tay. Logic chỉ gọi
  * {@link ClientSession} (đã kiểm quyền ở server qua {@code AccessControl}, màn hình này chỉ ẩn
@@ -19,6 +23,9 @@ import javax.swing.SwingWorker;
  * trong {@link SwingWorker} để không treo UI.</p>
  */
 public class AdminFrame extends javax.swing.JFrame {
+
+    private static final DateTimeFormatter TIME_FORMAT =
+            DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss").withZone(ZoneId.systemDefault());
 
     private final ClientSession session;
     private final Runnable onLogout;
@@ -33,12 +40,14 @@ public class AdminFrame extends javax.swing.JFrame {
         this.onLogout = onLogout;
         initComponents();
         setTitle("Quản trị - " + session.getUsername());
+        txtDanhSach.setTabSize(11); // đủ rộng để các cột thẳng hàng với tên/vai trò dài
         // Vai trò sếp không gán được cho ai; quản lí thì chỉ sếp chỉ định (server cũng kiểm lại).
         cboVaiTro.setModel(new javax.swing.DefaultComboBoxModel<>(session.getRole() == Role.HR_BOSS
                 ? new Role[] {Role.HR_STAFF, Role.HR_MANAGER, Role.HR_ADMIN}
                 : new Role[] {Role.HR_STAFF, Role.HR_ADMIN}));
         setLocationRelativeTo(null);
         session.onDisconnected(this::onMatKetNoi);
+        session.onUsersChanged(() -> SwingUtilities.invokeLater(this::taiNgam));
         taiDanhSach();
     }
 
@@ -62,7 +71,12 @@ public class AdminFrame extends javax.swing.JFrame {
         btnTaiDanhSach.setEnabled(false);
         lblStatus.setForeground(new java.awt.Color(0, 0, 0));
         lblStatus.setText("Đang tải danh sách...");
-        new TaiDanhSachWorker().execute();
+        new TaiDanhSachWorker(true).execute();
+    }
+
+    /** Tải lại mà không đụng dòng trạng thái, để không che kết quả thao tác vừa làm. */
+    private void taiNgam() {
+        new TaiDanhSachWorker(false).execute();
     }
 
     // Variables declaration - do not modify//GEN-BEGIN:variables
@@ -73,9 +87,12 @@ public class AdminFrame extends javax.swing.JFrame {
     private javax.swing.JCheckBox chkKhoa;
     private javax.swing.JComboBox<Role> cboVaiTro;
     private javax.swing.JLabel jLabel1;
+    private javax.swing.JLabel jLabel2;
     private javax.swing.JLabel lblStatus;
     private javax.swing.JScrollPane jScrollPane1;
+    private javax.swing.JScrollPane jScrollPane2;
     private javax.swing.JTextArea txtDanhSach;
+    private javax.swing.JTextArea txtNhatKy;
     private javax.swing.JTextField txtTenNguoiDung;
     // End of variables declaration//GEN-END:variables
 
@@ -96,6 +113,9 @@ public class AdminFrame extends javax.swing.JFrame {
         cboVaiTro = new javax.swing.JComboBox<>();
         btnDoiVaiTro = new javax.swing.JButton();
         btnDangXuat = new javax.swing.JButton();
+        jLabel2 = new javax.swing.JLabel();
+        jScrollPane2 = new javax.swing.JScrollPane();
+        txtNhatKy = new javax.swing.JTextArea();
         lblStatus = new javax.swing.JLabel();
 
         setDefaultCloseOperation(javax.swing.WindowConstants.DISPOSE_ON_CLOSE);
@@ -138,6 +158,13 @@ public class AdminFrame extends javax.swing.JFrame {
             }
         });
 
+        jLabel2.setText("Nhật ký quản trị (mới nhất trước):");
+
+        txtNhatKy.setEditable(false);
+        txtNhatKy.setColumns(50);
+        txtNhatKy.setRows(8);
+        jScrollPane2.setViewportView(txtNhatKy);
+
         lblStatus.setForeground(new java.awt.Color(178, 34, 34));
         lblStatus.setText(" ");
 
@@ -165,6 +192,8 @@ public class AdminFrame extends javax.swing.JFrame {
                         .addComponent(cboVaiTro, javax.swing.GroupLayout.PREFERRED_SIZE, 140, javax.swing.GroupLayout.PREFERRED_SIZE)
                         .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
                         .addComponent(btnDoiVaiTro))
+                    .addComponent(jLabel2)
+                    .addComponent(jScrollPane2)
                     .addComponent(lblStatus, javax.swing.GroupLayout.DEFAULT_SIZE, 460, Short.MAX_VALUE))
                 .addContainerGap())
         );
@@ -189,6 +218,10 @@ public class AdminFrame extends javax.swing.JFrame {
                 .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
                     .addComponent(cboVaiTro, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
                     .addComponent(btnDoiVaiTro))
+                .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.UNRELATED)
+                .addComponent(jLabel2)
+                .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
+                .addComponent(jScrollPane2, javax.swing.GroupLayout.DEFAULT_SIZE, 150, Short.MAX_VALUE)
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
                 .addComponent(lblStatus)
                 .addContainerGap())
@@ -247,20 +280,44 @@ public class AdminFrame extends javax.swing.JFrame {
         txtDanhSach.setText(sb.toString());
     }
 
-    /** Tải danh sách user (kèm vai trò, online, khóa) trên luồng nền, tránh treo UI. */
+    private void hienNhatKy(List<AuditRecord> nhatKy) {
+        StringBuilder sb = new StringBuilder();
+        for (AuditRecord a : nhatKy) {
+            sb.append(TIME_FORMAT.format(Instant.ofEpochMilli(a.timestamp()))).append("  ")
+                    .append(a.actor()).append(": ").append(a.action()).append(" - ").append(a.target()).append('\n');
+        }
+        txtNhatKy.setText(sb.toString());
+        txtNhatKy.setCaretPosition(0); // giữ dòng mới nhất trong tầm nhìn
+    }
+
+    /** Tải danh sách user (kèm vai trò, online, khóa) và nhật ký trên luồng nền, tránh treo UI. */
     private class TaiDanhSachWorker extends SwingWorker<List<UserInfo>, Void> {
+        private final boolean hienTrangThai;
+        private List<AuditRecord> nhatKy;
+
+        TaiDanhSachWorker(boolean hienTrangThai) {
+            this.hienTrangThai = hienTrangThai;
+        }
+
         @Override
         protected List<UserInfo> doInBackground() throws Exception {
+            nhatKy = session.auditLog();
             return session.listUsers();
         }
 
         @Override
         protected void done() {
             btnTaiDanhSach.setEnabled(true);
+            if (!session.isLoggedIn()) {
+                return; // vừa đăng xuất
+            }
             try {
                 hienThi(get());
-                lblStatus.setForeground(new java.awt.Color(0, 100, 0));
-                lblStatus.setText("Đã tải danh sách.");
+                hienNhatKy(nhatKy);
+                if (hienTrangThai) {
+                    lblStatus.setForeground(new java.awt.Color(0, 100, 0));
+                    lblStatus.setText("Đã tải danh sách.");
+                }
             } catch (Exception e) {
                 Throwable cause = e.getCause() != null ? e.getCause() : e;
                 baoLoi("Lỗi: " + cause.getMessage());
@@ -291,7 +348,7 @@ public class AdminFrame extends javax.swing.JFrame {
                 get();
                 lblStatus.setForeground(new java.awt.Color(0, 100, 0));
                 lblStatus.setText(khoa ? "Đã khóa " + tenNguoiDung : "Đã mở khóa " + tenNguoiDung);
-                taiDanhSach();
+                taiNgam();
             } catch (Exception e) {
                 Throwable cause = e.getCause() != null ? e.getCause() : e;
                 baoLoi("Lỗi: " + cause.getMessage());
@@ -322,7 +379,7 @@ public class AdminFrame extends javax.swing.JFrame {
                 get();
                 lblStatus.setForeground(new java.awt.Color(0, 100, 0));
                 lblStatus.setText("Đã đổi vai trò " + tenNguoiDung + " thành " + vaiTroMoi);
-                taiDanhSach();
+                taiNgam();
             } catch (Exception e) {
                 Throwable cause = e.getCause() != null ? e.getCause() : e;
                 baoLoi("Lỗi: " + cause.getMessage());

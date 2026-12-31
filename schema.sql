@@ -93,3 +93,16 @@ BEGIN
     CREATE INDEX IX_department_message_keys_user ON dbo.department_message_keys (username, delivered);
 END
 GO
+
+-- Nhật ký quản trị (HR-26): ai khóa ai, đổi quyền lúc nào. Ứng dụng chỉ INSERT và SELECT bảng này.
+IF OBJECT_ID(N'dbo.admin_audit', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.admin_audit (
+        id     BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        actor  NVARCHAR(32)  NOT NULL CONSTRAINT FK_admin_audit_actor REFERENCES dbo.users(username),
+        action NVARCHAR(200) NOT NULL,
+        target NVARCHAR(32)  NOT NULL CONSTRAINT FK_admin_audit_target REFERENCES dbo.users(username),
+        ts     BIGINT        NOT NULL
+    );
+END
+GO

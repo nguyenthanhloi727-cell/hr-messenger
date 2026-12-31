@@ -33,6 +33,7 @@ public enum PacketType {
     // --- quản trị (HR_ADMIN và HR_BOSS) ---
     ADMIN_LOCK_USER,    // to = tên cần khóa/mở khóa, extra["locked"] = true/false
     ADMIN_SET_ROLE,     // to = tên, extra["role"]
+    ADMIN_AUDIT_LOG,    // client <-> server: nhật ký, items (from = người làm, to = đối tượng, text = việc, timestamp)
     // --- heartbeat ---
     PING,               // client -> server: định kỳ 15-30 giây, server trả OK
     // --- phản hồi chung ---
